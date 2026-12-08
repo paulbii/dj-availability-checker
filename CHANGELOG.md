@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 <!-- Features in development go here -->
 
 ### Fixed
+- **Calendar deletes never worked by id.** `calendar_app.delete_events` ran
+  `delete (event id "X")`, which Calendar.app answers with `Can't get event id … (-1728)`
+  even for an id that `get` resolves; `set ev to event id "X"` then `delete ev` removes it
+  (the form Assign DJ's retitle has used live since 11-01). Every Cancel Booking and hold
+  delete since the 11-03 rewrite would have failed this way; the 11-03 cold-launch diagnosis
+  may have been this bug. Found on Coleen and Keigo (AAG 3/27/27, 2026-12-08): the button
+  retried the failing call for the 90s load window, then warned; the leftover OK to Book was
+  deleted by hand through the fixed path. Measured the same day: a delete answers in about
+  53s (a get in 0.5s, a create in 3s) and the first round trip ran past the 60s script
+  timeout with the event still deleted, so deletes now get a 180s timeout of their own.
 - **Book Event halted on Stefano's "OK to Book" dates** (2026-12-08, Coleen and Keigo, AAG
   3/27/27). Stefano's 2027 Saturdays are on the Gigs calendar as `[SB] OK to Book` (23 events,
   none in 2026). The conflict check counted one as a booking, so the Matrix (RESERVED, 0) and

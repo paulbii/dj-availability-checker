@@ -31,6 +31,8 @@ SCRIPT_TIMEOUT = 60      # one event-id edit answers in well under a second; a c
 LAUNCH_TIMEOUT = 30
 LOAD_WINDOW = 90         # seconds after a cold launch during which an event-id miss is retried
 RETRY_INTERVAL = 3
+DELETE_TIMEOUT = 180     # a delete answered in 53s on 2026-12-08 (get: 0.5s, create: 3s); the
+                         # first try that day ran past 60s and the event still went
 
 
 class CalendarAppError(Exception):
@@ -111,9 +113,14 @@ class CalendarApp:
     def delete_events(self, uids):
         """Delete each uid in its own osascript. Returns how many were deleted.
         Raises on the first failure; the ones before it are gone."""
+        # Two steps on purpose: `delete (event id "X")` fails with -1728 on an
+        # event that `set ev to event id "X"` / `delete ev` removes (2026-12-08,
+        # Stefano's OK to Book on 3/27/27; the same two-step form is what
+        # retitle_and_invite has used live since 11-01).
         count = 0
         for uid in uids:
-            self.run_script(f'        delete (event id "{esc(uid)}")')
+            self.run_script(f'        set ev to event id "{esc(uid)}"\n'
+                            f'        delete ev', timeout=DELETE_TIMEOUT)
             count += 1
         return count
 

@@ -176,9 +176,19 @@ class TestDeleteEvents(unittest.TestCase):
         n = make_app(run).delete_events(["u1", "u2"])
         self.assertEqual(n, 2)
         self.assertEqual(len(run.scripts), 2)
-        self.assertIn('delete (event id "u1")', run.scripts[0])
+        self.assertIn('set ev to event id "u1"\n', run.scripts[0])
+        self.assertIn('delete ev', run.scripts[0])
+        self.assertNotIn('delete (event id', run.scripts[0])
         self.assertNotIn('"u2"', run.scripts[0])
-        self.assertIn('delete (event id "u2")', run.scripts[1])
+        self.assertIn('set ev to event id "u2"\n', run.scripts[1])
+
+    def test_deletes_get_their_own_longer_timeout(self):
+        """A delete answered in 53s on 2026-12-08; the 60s default had cut one off."""
+        from calendar_app import DELETE_TIMEOUT, SCRIPT_TIMEOUT
+        run = FakeRun()
+        make_app(run).delete_events(["u1"])
+        self.assertEqual(run.timeouts, [DELETE_TIMEOUT])
+        self.assertGreater(DELETE_TIMEOUT, SCRIPT_TIMEOUT)
 
     def test_empty_list_touches_nothing(self):
         run = FakeRun()
