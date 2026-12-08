@@ -508,6 +508,20 @@ def aag_couple_from_row(row_values, year):
     return row_values[i].strip() if i < len(row_values) and row_values[i] else ""
 
 
+def aag_couple_column_index(year):
+    """1-indexed Matrix column of the AAG couple names, or None that year."""
+    col = AAG_COUPLE_COLUMN.get(str(year))
+    return _letter_to_index(col) if col else None
+
+
+def aag_couple_matches(aag_couple, client_display):
+    """True when the AAG couple names and the booking's first names are the
+    same people: "Coleen and Keigo" vs "Coleen and Keigo", any order."""
+    def names(text):
+        return {w.strip().lower() for w in re.split(r"\s+and\s+|&|,", text or "") if w.strip()}
+    return bool(aag_couple) and names(aag_couple) == names(client_display)
+
+
 def aag_reserved_dj(selected_data, aag_couple):
     """The DJ reserved for the date's AAG couple, or None."""
     if not aag_couple:

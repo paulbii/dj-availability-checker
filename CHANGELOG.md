@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 <!-- Features in development go here -->
 
 ### Fixed
+- **Book Event halted on Stefano's "OK to Book" dates** (2026-12-08, Coleen and Keigo, AAG
+  3/27/27). Stefano's 2027 Saturdays are on the Gigs calendar as `[SB] OK to Book` (23 events,
+  none in 2026). The conflict check counted one as a booking, so the Matrix (RESERVED, 0) and
+  the calendar (1) disagreed and the button stopped; it would have stopped on every Stefano
+  booking in 2027. "OK to Book" now reads as a hold, not a booking, in the conflict check,
+  the weekly crosscheck (which had reported all 21 dates as calendar-only Stefano bookings on
+  11-11) and Cancel Booking's leftover-event list. On a DJ's first booking of the day the
+  script deletes both hold events, `Hold to DJ` and `OK to Book`, whatever the cell held
+  (before: Hold to DJ, and only from RESERVED).
+- **AAG couple column cleared at booking.** The names in column K were never written by the
+  script. When the reserved DJ books the couple and the first names match the booking, K is
+  cleared with no dialog; different names get a Clear / Keep dialog (default Keep). When the
+  couple books with a different DJ and Paul clears the reserved DJ, K clears too.
+  `aag_couple_matches()`, `aag_couple_column_index()` in dj_core. 10 tests.
 - **Buttons pressed with Calendar.app closed.** Cancel Booking, Assign DJ and Book Event's
   hold delete edit the Gigs calendar by `event id`. With Calendar.app closed, the script's
   `tell application "Calendar"` launched it and the lookup ran before the CalDAV store had

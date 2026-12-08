@@ -879,6 +879,7 @@ class TestBookEventBackupStep(unittest.TestCase):
             "show_backup_dialog": dialog,
             "create_allday_backup_event": backup_event,
             "create_timed_calendar_event": lambda *a, **k: "[HK] Test Couple",
+            "delete_hold_calendar_event": lambda *a, **k: False,
             "show_warning_dialog": self.warnings.append,
             "show_notification": lambda *a, **k: None,
             "create_email_folder": lambda *a, **k: None,
@@ -996,7 +997,7 @@ class TestBookEventAagReservation(unittest.TestCase):
             "show_backup_dialog": lambda *a, **k: None,
             "create_allday_backup_event": lambda *a, **k: "x",
             "create_timed_calendar_event": lambda *a, **k: "x",
-            "delete_hold_calendar_event": lambda *a, **k: False,
+            "delete_hold_calendar_event": self.fake_delete_hold,
             "show_warning_dialog": lambda *a, **k: None,
             "show_notification": lambda *a, **k: None,
             "create_email_folder": lambda *a, **k: None,
@@ -1004,7 +1005,11 @@ class TestBookEventAagReservation(unittest.TestCase):
             "open_booking_log_form": lambda *a, **k: None,
             "show_multiple_booking_dialog": lambda *a, **k: True,
             "show_clear_aag_reservation_dialog": self.fake_clear_dialog,
+            "show_clear_aag_couple_dialog": self.fake_couple_dialog,
         }
+        self.couple_dialog_calls = []
+        self.couple_answer = False
+        self.hold_deletes = []
         for name, fn in stubs.items():
             p = mock.patch(f"gig_booking_manager.{name}", side_effect=fn)
             p.start()
@@ -1013,6 +1018,14 @@ class TestBookEventAagReservation(unittest.TestCase):
     def fake_clear_dialog(self, holder, couple, client, date_display):
         self.dialog_calls.append((holder, couple, client))
         return self.clear_answer
+
+    def fake_couple_dialog(self, holder, couple, client, date_display):
+        self.couple_dialog_calls.append((holder, couple, client))
+        return self.couple_answer
+
+    def fake_delete_hold(self, date_obj, bracket):
+        self.hold_deletes.append(bracket)
+        return False
 
     def run_booking(self, dj="Henry Kim", venue="Allied Arts Guild", couple="Kelly and Ryan", row=None):
         import contextlib
@@ -1034,12 +1047,59 @@ class TestBookEventAagReservation(unittest.TestCase):
     def writes(self):
         from dj_core import COLUMN_MAPS
         names = {v: k for k, v in COLUMN_MAPS[2027].items()}
+        names[11] = "AAG couple"  # column K, kept out of COLUMN_MAPS on purpose
         return [(names[w["col"]], w["value"]) for w in self.manager.sheets.writes]
 
     def test_booked_to_the_reserved_dj_just_books(self):
         self.run_booking(dj="Paul Burchfield")
         self.assertIn(("Paul", "BOOKED"), self.writes())
         self.assertEqual(self.dialog_calls, [])
+
+    # The reserved couple books with the reserved DJ: the names in the AAG
+    # couple column are done. Same first names as the booking: cleared, no
+    # dialog. Different names: ask (Paul, 2026-12-08).
+    def test_matching_couple_clears_the_aag_couple_column_silently(self):
+        self.run_booking(dj="Paul Burchfield")  # client "Kelly Smith and Ryan Jones", K "Kelly and Ryan"
+        self.assertIn(("AAG couple", ""), self.writes())
+        self.assertEqual(self.couple_dialog_calls, [])
+
+    def test_different_couple_asks_and_keeps_on_no(self):
+        self.run_booking(dj="Paul Burchfield", couple="Six and Daniel")
+        self.assertEqual(self.couple_dialog_calls, [("Paul", "Six and Daniel", "Kelly and Ryan")])
+        self.assertNotIn("AAG couple", [c for c, _ in self.writes()])
+        self.assertIn(("Paul", "BOOKED"), self.writes())
+
+    def test_different_couple_clears_on_yes(self):
+        self.couple_answer = True
+        self.run_booking(dj="Paul Burchfield", couple="Six and Daniel")
+        self.assertIn(("AAG couple", ""), self.writes())
+
+    def test_reserved_dj_not_aag_venue_leaves_the_couple_column(self):
+        self.run_booking(dj="Paul Burchfield", venue="Kohl Mansion")
+        self.assertNotIn("AAG couple", [c for c, _ in self.writes()])
+        self.assertEqual(self.couple_dialog_calls, [])
+
+    def test_other_dj_clear_also_clears_the_couple_column(self):
+        self.clear_answer = True
+        self.run_booking()
+        self.assertIn(("Paul", ""), self.writes())
+        self.assertIn(("AAG couple", ""), self.writes())
+
+    def test_other_dj_keep_leaves_the_couple_column(self):
+        self.run_booking()
+        self.assertNotIn("AAG couple", [c for c, _ in self.writes()])
+
+    # Hold events ("Hold to DJ", "OK to Book") are removed on any first booking
+    # for the DJ, not only when the cell was RESERVED.
+    def test_first_booking_on_a_blank_cell_removes_hold_events(self):
+        self.run_booking(dj="Stefano Bortolin", venue="Kohl Mansion",
+                         row={"Paul": "", "Stefano": ""}, couple="")
+        self.assertEqual(self.hold_deletes, ["[SB]"])
+
+    def test_first_booking_on_an_ok_cell_removes_hold_events(self):
+        self.run_booking(dj="Stefano Bortolin", venue="Kohl Mansion",
+                         row={"Paul": "", "Stefano": "OK"}, couple="")
+        self.assertEqual(self.hold_deletes, ["[SB]"])
 
     def test_other_dj_asks_and_clears_on_yes(self):
         self.clear_answer = True
@@ -1518,6 +1578,7 @@ class TestCheckCalendarConflicts(unittest.TestCase):
             (date(2026, 9, 24), "[PB] BACKUP DJ"),
             (date(2026, 9, 24), "[PB] DAD-DUTY"),
             (date(2026, 9, 24), "[PB] Hold to DJ Smith"),
+            (date(2026, 9, 24), "[PB] OK to Book"),
         ])
         self.assertEqual(result, [])
 
@@ -1622,6 +1683,18 @@ class TestDeleteHoldCalendarEvent(unittest.TestCase):
             fetch_day=self.listing_of(("u7", "[PB] Hold to DJ"), ("u1", "[PB] Chen and Lee")), app=app)
         self.assertTrue(deleted)
         self.assertEqual(app.deleted, ["u7"])
+
+    def test_ok_to_book_is_a_hold_too(self):
+        """Stefano's 2027 availability is on the Gigs calendar as "[SB] OK to Book";
+        once he is booked it goes, like Hold to DJ (Paul, 2026-12-08)."""
+        import gig_booking_manager
+        app = FakeCalendarApp()
+        deleted = gig_booking_manager.delete_hold_calendar_event(
+            self.DATE, "[SB]",
+            fetch_day=self.listing_of(("u3", "[SB] OK to Book"), ("u4", "[SB] Hold to DJ"),
+                                      ("u5", "[PB] OK to Book")), app=app)
+        self.assertTrue(deleted)
+        self.assertEqual(sorted(app.deleted), ["u3", "u4"])
 
     def test_no_hold_touches_calendar_app_not_at_all(self):
         import gig_booking_manager

@@ -80,6 +80,11 @@ class TestParseCalendarEvents(unittest.TestCase):
         bookings, backups = self.parse([(date(2026, 3, 1), "[PB] Hold to DJ Smith wedding")])
         self.assertEqual((bookings, backups), ({}, {}))
 
+    def test_ok_to_book_skipped(self):
+        """Stefano's 2027 availability note on the Gigs calendar, not a booking."""
+        bookings, backups = self.parse([(date(2027, 3, 27), "[SB] OK to Book")])
+        self.assertEqual((bookings, backups), ({}, {}))
+
     def test_unassigned_code_is_tba(self):
         bookings, _ = self.parse([(date(2027, 5, 15), "[UP] Alumis Holiday")])
         self.assertEqual(bookings, {"5/15": ["TBA"]})

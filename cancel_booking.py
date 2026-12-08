@@ -128,7 +128,7 @@ def delete_booking_calendar_event(date_obj, initials_bracket, expected_titles,
             continue
         if lowered in ok_titles:
             exact.append(uid)
-        elif "backup dj" not in lowered and "hold to dj" not in lowered:
+        elif not any(kw in lowered for kw in ("backup dj", "hold to dj", "ok to book")):
             others.append(title)
 
     if exact:

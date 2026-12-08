@@ -67,6 +67,8 @@ from dj_core import (
     convert_times_to_24h,
     calculate_event_times,
     aag_couple_from_row,
+    aag_couple_column_index,
+    aag_couple_matches,
     aag_reserved_dj,
     get_default_cell_value,
 )
@@ -816,7 +818,8 @@ def check_calendar_conflicts(date_obj, initials_bracket):
     events = calendar_read.fetch_events(["Gigs", "Unavailable"], day, day)
 
     # Non-booking event keywords — these contain DJ initials but aren't real booking conflicts
-    non_booking_keywords = ["DAD-DUTY", "BACKUP DJ", "HOLD"]
+    # "OK to Book" is a DJ's availability note (Stefano's 2027 Saturdays), not a booking.
+    non_booking_keywords = ["DAD-DUTY", "BACKUP DJ", "HOLD", "OK TO BOOK"]
 
     # Match on the parsed bracket so joint events count for each DJ:
     # "[PB, WM] CASA" and "[WM/HK] Memorial" are both conflicts for [WM].
@@ -983,10 +986,14 @@ def create_allday_backup_event(date_obj, dj_name, test_mode=False, app=None):
     return title
 
 
+HOLD_EVENT_KEYWORDS = ("hold to dj", "ok to book")
+
+
 def delete_hold_calendar_event(date_obj, initials_bracket, fetch_day=calendar_read.fetch_day_events, app=None):
     """
-    Delete the 'Hold to DJ' calendar event for a DJ on a date.
-    Called when converting a RESERVED status to BOOKED.
+    Delete the hold events for a DJ on a date: 'Hold to DJ' (a RESERVED cell)
+    and 'OK to Book' (the DJ's availability note). Called on the DJ's first
+    booking of the day; once booked, the holds have done their job.
 
     The day's events are read over CalDAV and the hold deleted in Calendar.app
     by `event id` through CalendarApp (a whole-calendar `whose` scan took 30s+).
@@ -1002,7 +1009,7 @@ def delete_hold_calendar_event(date_obj, initials_bracket, fetch_day=calendar_re
 
     bracket = initials_bracket.lower()
     uids = [uid for uid, title in listing
-            if "hold to dj" in title.lower() and bracket in title.lower()]
+            if any(kw in title.lower() for kw in HOLD_EVENT_KEYWORDS) and bracket in title.lower()]
     if not uids:
         return False
 
@@ -1085,6 +1092,26 @@ def show_multiple_booking_dialog(dj_name, date_display, existing_count, existing
 
     choice = result.stdout.strip()
     return choice == "Add Booking"
+
+
+def show_clear_aag_couple_dialog(holder, aag_couple, client, date_display):
+    """
+    The reserved DJ got this AAG booking, but the names in the AAG couple
+    column are not the booking's names. Ask whether to clear the column.
+    Returns True to clear. Keep is the default.
+    """
+    message = (
+        f"{holder} was RESERVED on {date_display} for the AAG couple {aag_couple}.\\n\\n"
+        f"This booking is {client}.\\n\\n"
+        f"Clear {aag_couple} from the AAG couple column?"
+    )
+    msg_esc = message.replace('"', '\\"')
+    script = f'''
+    set userChoice to button returned of (display dialog "{msg_esc}" with title "AAG Reservation" buttons {{"Clear", "Keep"}} default button "Keep" with icon caution)
+    return userChoice
+    '''
+    result = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=120)
+    return result.stdout.strip() == "Clear"
 
 
 def show_clear_aag_reservation_dialog(holder, aag_couple, client, date_display):
@@ -1587,6 +1614,7 @@ class GigBookingManager:
         print("— Phase 1: Validating matrix and calendar...")
         dj_short = booking["dj_short_name"]
         allow_multiple = False  # Track if user approved multiple bookings
+        is_reserved = False
 
         if not booking["is_unassigned"]:
             if dj_short not in col_map:
@@ -1706,30 +1734,31 @@ class GigBookingManager:
                     self.log(f"Matrix: {dj_short} → BOOKED")
                 row_data[dj_short] = "BOOKED"  # Update local copy
 
-                # If converting from RESERVED, remove the Hold to DJ calendar event
-                if is_reserved:
-                    if self.dry_run:
-                        print(f"  [DRY RUN] Would delete Hold to DJ event for {booking['dj_initials_bracket']}")
+                # First booking of the day for this DJ: remove the hold events
+                # ("Hold to DJ" behind a RESERVED cell, "OK to Book" behind a
+                # blank or OK cell). Both are done once the DJ is booked.
+                if self.dry_run:
+                    print(f"  [DRY RUN] Would delete Hold to DJ / OK to Book events for {booking['dj_initials_bracket']}")
+                else:
+                    try:
+                        deleted = delete_hold_calendar_event(
+                            booking["date"], booking["dj_initials_bracket"]
+                        )
+                    except CalendarAppError as e:
+                        print(f"  ⚠️  HOLD EVENT NOT DELETED — {e}")
+                        self.log(f"⚠️ HOLD EVENT NOT DELETED ({e}) — "
+                                 f"delete the Hold to DJ / OK to Book event for {dj_short} by hand")
+                        show_warning_dialog(
+                            f"Booking Manager — Calendar:\n\n"
+                            f"The Hold to DJ / OK to Book event for {dj_short} could not be deleted:\n{e}\n\n"
+                            f"The booking continues. Delete the hold in Calendar by hand."
+                        )
                     else:
-                        try:
-                            deleted = delete_hold_calendar_event(
-                                booking["date"], booking["dj_initials_bracket"]
-                            )
-                        except CalendarAppError as e:
-                            print(f"  ⚠️  HOLD EVENT NOT DELETED — {e}")
-                            self.log(f"⚠️ HOLD EVENT NOT DELETED ({e}) — "
-                                     f"delete the Hold to DJ event for {dj_short} by hand")
-                            show_warning_dialog(
-                                f"Booking Manager — Calendar:\n\n"
-                                f"The Hold to DJ event for {dj_short} could not be deleted:\n{e}\n\n"
-                                f"The booking continues. Delete the hold in Calendar by hand."
-                            )
+                        if deleted:
+                            self.log(f"Calendar: deleted Hold to DJ / OK to Book event for {dj_short}")
+                            print(f"  ✓ Deleted Hold to DJ / OK to Book calendar event")
                         else:
-                            if deleted:
-                                self.log(f"Calendar: deleted Hold to DJ event for {dj_short}")
-                                print(f"  ✓ Deleted Hold to DJ calendar event")
-                            else:
-                                print(f"  ℹ️  No Hold to DJ event found to delete")
+                            print(f"  ℹ️  No Hold to DJ / OK to Book event found to delete")
         else:
             tba_col = col_map["TBA"]
             current_tba = row_data.get("TBA", "")
@@ -1759,21 +1788,50 @@ class GigBookingManager:
         # the AAG couple column = that DJ holds an AAG couple not yet handed off.
         # Booked to that DJ, RESERVED became BOOKED above. Booked elsewhere (or
         # unassigned), ask whether this is that couple and the DJ should be cleared.
+        # The couple's names in the AAG couple column come out once they are
+        # booked: silently when the names match the booking, after a Clear/Keep
+        # dialog when they don't (Paul, 2026-12-08).
         if is_aag_venue(booking["venue_name"]) and not is_setup:
             aag_couple = self.sheets.get_aag_couple(row_num, year) if row_num != 999 else ""
-            holder = aag_reserved_dj(row_data, aag_couple)
-            if holder and holder != dj_short:
-                print(f"  {holder} is RESERVED for AAG couple {aag_couple}")
-                if self.dry_run:
-                    print(f"  [DRY RUN] Would ask whether to clear {holder}'s RESERVED")
-                elif show_clear_aag_reservation_dialog(holder, aag_couple, booking["client_display"],
-                                                       booking["date_display"]):
-                    cleared = get_default_cell_value(holder, booking["date"])
-                    self.sheets.write_cell(row_num, col_map[holder], cleared, year)
-                    row_data[holder] = cleared
-                    self.log(f"Matrix: {holder} RESERVED (AAG {aag_couple}) → '{cleared}'")
+            couple_col = aag_couple_column_index(year)
+
+            def clear_aag_couple():
+                if not couple_col:
+                    return
+                if self.dry_run and not self.test_mode:
+                    print(f"  [DRY RUN] Would clear AAG couple '{aag_couple}' (row {row_num}, col {couple_col})")
                 else:
-                    self.log(f"Matrix: {holder} kept RESERVED (AAG {aag_couple})")
+                    self.sheets.write_cell(row_num, couple_col, "", year)
+                self.log(f"Matrix: AAG couple '{aag_couple}' cleared")
+
+            if aag_couple and is_reserved:
+                # The reserved DJ got this booking (RESERVED became BOOKED above).
+                if aag_couple_matches(aag_couple, booking["client_display"]):
+                    print(f"  AAG couple {aag_couple} booked with {dj_short} — clearing the couple column")
+                    clear_aag_couple()
+                elif self.dry_run:
+                    print(f"  [DRY RUN] AAG couple column says {aag_couple}, booking is "
+                          f"{booking['client_display']} — would ask whether to clear it")
+                elif show_clear_aag_couple_dialog(dj_short, aag_couple, booking["client_display"],
+                                                  booking["date_display"]):
+                    clear_aag_couple()
+                else:
+                    self.log(f"Matrix: AAG couple '{aag_couple}' kept (booking is {booking['client_display']})")
+            else:
+                holder = aag_reserved_dj(row_data, aag_couple)
+                if holder and holder != dj_short:
+                    print(f"  {holder} is RESERVED for AAG couple {aag_couple}")
+                    if self.dry_run:
+                        print(f"  [DRY RUN] Would ask whether to clear {holder}'s RESERVED")
+                    elif show_clear_aag_reservation_dialog(holder, aag_couple, booking["client_display"],
+                                                           booking["date_display"]):
+                        cleared = get_default_cell_value(holder, booking["date"])
+                        self.sheets.write_cell(row_num, col_map[holder], cleared, year)
+                        row_data[holder] = cleared
+                        self.log(f"Matrix: {holder} RESERVED (AAG {aag_couple}) → '{cleared}'")
+                        clear_aag_couple()
+                    else:
+                        self.log(f"Matrix: {holder} kept RESERVED (AAG {aag_couple})")
         print()
 
         # -----------------------------------------------------------------

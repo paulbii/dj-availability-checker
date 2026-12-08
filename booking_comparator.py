@@ -338,7 +338,8 @@ def parse_calendar_events(events, initials_to_name, year=None):
     Returns: (bookings, backups), each { "M/D": [sorted DJ names] }.
 
     Titles without a DJ bracket are ignored. "BACKUP" in the title means a
-    backup entry; "Hold to DJ" is RESERVED and skipped, like the matrix. An
+    backup entry; "Hold to DJ" is RESERVED and "OK to Book" is an availability
+    note, both skipped like the matrix. An
     unassigned code ([U], [UP]) is TBA; an unrecognised code shows as "?XX".
     With `year`, events starting in another year (a 12/31 event overlapping
     Jan 1) are dropped so they aren't keyed into this year's report.
@@ -353,7 +354,7 @@ def parse_calendar_events(events, initials_to_name, year=None):
         if not dj_codes:
             continue
         upper = summary.upper()
-        if 'HOLD TO DJ' in upper:
+        if 'HOLD TO DJ' in upper or 'OK TO BOOK' in upper:
             continue
         target = backups if 'BACKUP' in upper else bookings
 

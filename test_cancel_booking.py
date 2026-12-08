@@ -170,7 +170,8 @@ class TestDeleteBookingEvent(unittest.TestCase):
         app = FakeApp()
         status, _ = delete_booking_calendar_event(
             DATE, "[PB]", [TITLE],
-            fetch_day=listing_of(("u3", "[PB] BACKUP DJ"), ("u4", "[PB] Hold to DJ")), app=app)
+            fetch_day=listing_of(("u3", "[PB] BACKUP DJ"), ("u4", "[PB] Hold to DJ"),
+                                 ("u5", "[PB] OK to Book")), app=app)
         self.assertEqual(status, "not_found")
         self.assertEqual(app.deleted, [])
 

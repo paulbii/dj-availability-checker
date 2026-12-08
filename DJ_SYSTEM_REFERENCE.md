@@ -257,7 +257,15 @@ the checkers show `RESERVED (AAG: names)`; the Stefano enforcer and the dashboar
 it as that DJ's event (a plain RESERVED hold does not count); the 2027 assignments page lists it as
 assigned to that DJ; Book Event, booking an AAG venue to a different DJ or unassigned, asks whether
 to clear the reserved DJ (default Keep). When the couple books with the reserved DJ, RESERVED becomes
-BOOKED as always. Two RESERVED DJs on one date with a couple named is not expected; the first one wins.
+BOOKED as always, and the names come out of the AAG couple column: silently when the first names match
+the booking's, after a Clear / Keep dialog (default Keep) when they don't. Clearing the reserved DJ for
+a booking that went elsewhere clears the column too (2026-12-08). Two RESERVED DJs on one date with a
+couple named is not expected; the first one wins.
+
+Calendar hold events: `[XX] Hold to DJ` (behind a RESERVED cell) and `[XX] OK to Book` (a DJ's
+availability note; Stefano's 2027 Saturdays) are not bookings. Book Event's conflict check, the
+crosscheck and Cancel Booking skip them, and Book Event deletes both on the DJ's first booking of
+the day.
 
 ### Known Matrix Cell Values
 
