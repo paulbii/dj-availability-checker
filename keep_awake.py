@@ -123,7 +123,7 @@ def main(argv=None):
         return 1
 
     FAIL_FILE.unlink(missing_ok=True)
-    print(f"{stamp()} {'woke' if woke else 'awake'}, rendered in {seconds:.0f}s")
+    print(f"{stamp()} {'woke' if woke else 'awake'}, rendered in {seconds:.0f}s{' (button, opened)' if args.open else ''}")
     if args.open:
         subprocess.run(["/usr/bin/open", URL], check=False)
     return 0
