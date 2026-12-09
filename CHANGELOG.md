@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 <!-- Features in development go here -->
 
 ### Fixed
+- **Web app read the wrong year.** The Streamlit app took the year from a "Year" dropdown in
+  the sidebar (default 2026); the date box only gave the month and day. Henry entered
+  2027/07/11 with the sidebar collapsed and got the 2026 row (Sat 7/11/26, one spot) for a
+  Sunday that is full. Now every tab takes the year from the dates picked: the Check Date and
+  Turned Away tabs have one date box, the four range tabs have Start and End date boxes, and a
+  range that crosses a year is refused (each year is its own Matrix sheet). Date boxes read
+  MM/DD/YYYY (was YYYY/MM/DD) and the result heading is `Sun 07-11-27`. The sidebar dropdown
+  is gone. `tests/test_dj_app.py` runs the page under Streamlit's AppTest with the data layer
+  mocked and pins a 2027 date to the 2027 sheet (9 tests). Checked against `check_2027` on
+  07-11-27 with live data: identical lines. The terminal and GUI never had the bug, since
+  each year is its own script. (2026-12-08)
 - **Calendar deletes never worked by id.** `calendar_app.delete_events` ran
   `delete (event id "X")`, which Calendar.app answers with `Can't get event id … (-1728)`
   even for an id that `get` resolves; `set ev to event id "X"` then `delete ev` removes it

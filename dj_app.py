@@ -5,7 +5,7 @@ and nearby bookings. Matches the terminal and GUI versions.
 """
 
 import streamlit as st
-from datetime import datetime
+from datetime import date, datetime
 import calendar
 from dj_core import (
     init_google_sheets_from_dict,
@@ -51,38 +51,79 @@ def render_dj_status(status):
     return out
 
 
+# ── Dates ─────────────────────────────────────────────────────────────────────
+# The year comes from the date typed, never from a dropdown. A year dropdown in
+# the sidebar (default 2026) sent Henry the 2026 row for 2027/07/11 on
+# 2026-12-08: his window had the sidebar collapsed. Each year is its own
+# Matrix sheet, so a range stays inside one year.
+
+FIRST_DATE = date(2026, 1, 1)      # first year with a Matrix sheet the app knows
+LAST_DATE = date(2027, 12, 31)     # dj_core.get_columns_for_year knows 2026 and 2027
+DATE_FORMAT = "MM/DD/YYYY"
+
+
+def sheet_and_month_day(d):
+    """A picked date -> (Matrix sheet name, 'MM-DD'), the pair dj_core takes."""
+    return str(d.year), d.strftime("%m-%d")
+
+
+def date_heading(d):
+    """'Sun 07-11-27': the day and the MM-DD-YY the other tools use."""
+    return d.strftime("%a %m-%d-%y")
+
+
+def same_year_range(start, end):
+    """(sheet name, start datetime, end datetime); ValueError when the range is
+    backwards or crosses a year."""
+    if start > end:
+        raise ValueError("Start date must be before end date.")
+    if start.year != end.year:
+        raise ValueError("Start and end must be in the same year (each year is its own sheet).")
+    return (str(start.year),
+            datetime(start.year, start.month, start.day),
+            datetime(end.year, end.month, end.day))
+
+
+def default_date(today=None):
+    today = today or date.today()
+    return today if FIRST_DATE <= today <= LAST_DATE else FIRST_DATE
+
+
+def date_picker(label, key, value):
+    return st.date_input(label, value=value, min_value=FIRST_DATE, max_value=LAST_DATE,
+                         format=DATE_FORMAT, key=key)
+
+
+def range_pickers(prefix, start_default=None, end_default=None):
+    """Start and End date boxes side by side. Returns (start, end) as dates."""
+    start_default = start_default or default_date()
+    end_default = end_default or date(start_default.year, 12, 31)
+    col_a, col_b = st.columns(2)
+    with col_a:
+        start = date_picker("Start", f"{prefix}_start", start_default)
+    with col_b:
+        end = date_picker("End", f"{prefix}_end", end_default)
+    return start, end
+
+
+def range_label(start, end):
+    return f"{start:%m-%d-%y} to {end:%m-%d-%y}"
+
+
 # ── Tab: Check Specific Date ──────────────────────────────────────────────────
 
-def tab_check_date(year, service, spreadsheet, spreadsheet_id, client):
+def tab_check_date(service, spreadsheet, spreadsheet_id, client):
     """Check availability for a specific date."""
 
     col1, col2 = st.columns([2, 3])
 
     with col1:
-        # Set default date based on selected year
-        year_int = int(year)
-        now = datetime.now()
-        if year_int > now.year:
-            default_date = datetime(year_int, 1, 1)
-        elif year_int < now.year:
-            try:
-                default_date = datetime(year_int, now.month, now.day)
-            except ValueError:
-                default_date = datetime(year_int, 1, 1)
-        else:
-            default_date = now
-
-        date_input = st.date_input(
-            "Select Date",
-            value=default_date,
-            min_value=datetime(year_int, 1, 1),
-            max_value=datetime(year_int, 12, 31),
-            key="single_date"
-        )
+        date_input = date_picker("Date", "single_date", default_date())
 
         btn_col1, btn_col2 = st.columns([2, 1])
         with btn_col1:
-            check_button = st.button("Check Availability", type="primary", use_container_width=True)
+            check_button = st.button("Check Availability", type="primary",
+                                     use_container_width=True, key="single_check")
         with btn_col2:
             refresh_button = st.button("🔄 Refresh", help="Clear cache & fetch fresh data", use_container_width=True)
 
@@ -92,7 +133,7 @@ def tab_check_date(year, service, spreadsheet, spreadsheet_id, client):
             st.rerun()
 
         if check_button:
-            month_day = date_input.strftime("%m-%d")
+            year, month_day = sheet_and_month_day(date_input)
 
             with st.spinner('Checking availability...'):
                 result = get_date_availability_data(year, month_day, service, spreadsheet, spreadsheet_id)
@@ -114,10 +155,11 @@ def tab_check_date(year, service, spreadsheet, spreadsheet_id, client):
     # Display results
     if 'single_result' in st.session_state:
         result = st.session_state['single_result']
+        year = str(result['date_obj'].year)
         venue_info = st.session_state.get('single_venue_info', {'booked': [], 'not_booked': []})
 
         st.markdown("---")
-        st.subheader(f"📅 {result['formatted_date']}, {year}")
+        st.subheader(f"📅 {date_heading(result['date_obj'])}")
 
         columns = get_columns_for_year(year)
         gig_bookings = result.get('gig_bookings', {'assigned': {}, 'unassigned': []})
@@ -246,31 +288,24 @@ def tab_check_date(year, service, spreadsheet, spreadsheet_id, client):
 
 # ── Tab: Date Range Query ─────────────────────────────────────────────────────
 
-def tab_date_range(year, service, spreadsheet, spreadsheet_id):
+def tab_date_range(service, spreadsheet, spreadsheet_id):
     """Query availability across a date range."""
 
-    col1, col2, col3, col4 = st.columns([1, 1, 1, 1])
+    col1, col2, col3 = st.columns([2, 1, 1])
     with col1:
-        start_str = st.text_input("Start (MM-DD)", placeholder="06-01", key="range_start")
+        start_pick, end_pick = range_pickers("range")
     with col2:
-        end_str = st.text_input("End (MM-DD)", placeholder="09-30", key="range_end")
-    with col3:
         day_filter = st.selectbox("Day Filter", ["All Days", "Saturday", "Sunday", "Weekend", "Weekday"], key="range_filter")
-    with col4:
+    with col3:
         st.write("")  # spacer
         st.write("")
         search = st.button("Search", type="primary", key="range_search")
 
-    if search and start_str and end_str:
+    if search:
         try:
-            start_date = datetime.strptime(f"{year}-{start_str}", "%Y-%m-%d")
-            end_date = datetime.strptime(f"{year}-{end_str}", "%Y-%m-%d")
-        except ValueError:
-            st.error("Invalid date format. Use MM-DD (e.g., 06-01).")
-            return
-
-        if start_date > end_date:
-            st.error("Start date must be before end date.")
+            year, start_date, end_date = same_year_range(start_pick, end_pick)
+        except ValueError as e:
+            st.error(str(e))
             return
 
         df = day_filter if day_filter != "All Days" else None
@@ -312,7 +347,7 @@ def tab_date_range(year, service, spreadsheet, spreadsheet_id):
                 })
 
         st.markdown("---")
-        st.markdown(f"**{len(results)} dates** in range {start_str} to {end_str}")
+        st.markdown(f"**{len(results)} dates** in range {range_label(start_date, end_date)}")
 
         if not results:
             st.info("No dates found matching criteria.")
@@ -329,33 +364,26 @@ def tab_date_range(year, service, spreadsheet, spreadsheet_id):
 
 # ── Tab: Min Availability ─────────────────────────────────────────────────────
 
-def tab_min_availability(year, service, spreadsheet, spreadsheet_id):
+def tab_min_availability(service, spreadsheet, spreadsheet_id):
     """Find dates with minimum available spots."""
 
-    col1, col2, col3, col4, col5 = st.columns([1, 1, 0.7, 1, 1])
+    col1, col2, col3, col4 = st.columns([2, 0.7, 1, 1])
     with col1:
-        start_str = st.text_input("Start (MM-DD)", placeholder="06-01", key="min_start")
+        start_pick, end_pick = range_pickers("min")
     with col2:
-        end_str = st.text_input("End (MM-DD)", placeholder="09-30", key="min_end")
-    with col3:
         min_spots = st.number_input("Min Spots", min_value=0, max_value=5, value=1, key="min_spots")
-    with col4:
+    with col3:
         day_filter = st.selectbox("Day Filter", ["All Days", "Saturday", "Sunday", "Weekend", "Weekday"], key="min_filter")
-    with col5:
+    with col4:
         st.write("")
         st.write("")
         search = st.button("Search", type="primary", key="min_search")
 
-    if search and start_str and end_str:
+    if search:
         try:
-            start_date = datetime.strptime(f"{year}-{start_str}", "%Y-%m-%d")
-            end_date = datetime.strptime(f"{year}-{end_str}", "%Y-%m-%d")
-        except ValueError:
-            st.error("Invalid date format. Use MM-DD (e.g., 06-01).")
-            return
-
-        if start_date > end_date:
-            st.error("Start date must be before end date.")
+            year, start_date, end_date = same_year_range(start_pick, end_pick)
+        except ValueError as e:
+            st.error(str(e))
             return
 
         df = day_filter if day_filter != "All Days" else None
@@ -397,7 +425,7 @@ def tab_min_availability(year, service, spreadsheet, spreadsheet_id):
                     })
 
         st.markdown("---")
-        st.markdown(f"**{len(results)} dates** with {min_spots}+ spot(s) in range {start_str} to {end_str}")
+        st.markdown(f"**{len(results)} dates** with {min_spots}+ spot(s) in range {range_label(start_date, end_date)}")
 
         if not results:
             st.info("No dates found matching criteria.")
@@ -412,37 +440,29 @@ def tab_min_availability(year, service, spreadsheet, spreadsheet_id):
 
 # ── Tab: DJ Availability ──────────────────────────────────────────────────────
 
-def tab_dj_availability(year, service, spreadsheet, spreadsheet_id):
+def tab_dj_availability(service, spreadsheet, spreadsheet_id):
     """Check a specific DJ's availability across a date range."""
 
-    dj_names = ["Henry", "Woody", "Paul", "Stefano", "Felipe"]
-    if int(year) >= 2027:
-        dj_names.append("Stephanie")
-
-    col1, col2, col3, col4 = st.columns([1, 1, 1, 1])
+    col1, col2, col3 = st.columns([2, 1, 1])
     with col1:
-        dj_name = st.selectbox("DJ", dj_names, key="dj_select")
+        start_pick, end_pick = range_pickers("dj")
     with col2:
-        start_str = st.text_input("Start (MM-DD)", placeholder="06-01", key="dj_start")
+        dj_names = ["Henry", "Woody", "Paul", "Stefano", "Felipe"]
+        if start_pick.year >= 2027:
+            dj_names.append("Stephanie")
+        dj_name = st.selectbox("DJ", dj_names, key="dj_select")
     with col3:
-        end_str = st.text_input("End (MM-DD)", placeholder="09-30", key="dj_end")
-    with col4:
         st.write("")
         st.write("")
         search = st.button("Search", type="primary", key="dj_search")
 
-    if search and start_str and end_str:
+    if search:
         auto_clear_stale_cache(60)
 
         try:
-            start_date = datetime.strptime(f"{year}-{start_str}", "%Y-%m-%d")
-            end_date = datetime.strptime(f"{year}-{end_str}", "%Y-%m-%d")
-        except ValueError:
-            st.error("Invalid date format. Use MM-DD (e.g., 06-01).")
-            return
-
-        if start_date > end_date:
-            st.error("Start date must be before end date.")
+            year, start_date, end_date = same_year_range(start_pick, end_pick)
+        except ValueError as e:
+            st.error(str(e))
             return
 
         with st.spinner(f'Checking {dj_name} availability...'):
@@ -486,7 +506,7 @@ def tab_dj_availability(year, service, spreadsheet, spreadsheet_id):
 
         st.markdown("---")
         st.subheader(f"🎧 {dj_name} — {year}")
-        st.markdown(f"Date range: {start_str} to {end_str}")
+        st.markdown(f"Date range: {range_label(start_date, end_date)}")
 
         st.markdown("---")
         st.markdown(f":green[**AVAILABLE FOR BOOKING ({len(available_dates)} dates):**]")
@@ -513,29 +533,23 @@ def tab_dj_availability(year, service, spreadsheet, spreadsheet_id):
 
 # ── Tab: Fully Booked Dates ──────────────────────────────────────────────────
 
-def tab_fully_booked(year, service, spreadsheet, spreadsheet_id):
+def tab_fully_booked(service, spreadsheet, spreadsheet_id):
     """List all fully booked dates in a range."""
 
-    col1, col2, col3 = st.columns([1, 1, 1])
+    col1, col2 = st.columns([2, 1])
     with col1:
-        start_str = st.text_input("Start (MM-DD)", value="01-01", key="booked_start")
+        this_year = default_date().year
+        start_pick, end_pick = range_pickers("booked", date(this_year, 1, 1), date(this_year, 12, 31))
     with col2:
-        end_str = st.text_input("End (MM-DD)", value="12-31", key="booked_end")
-    with col3:
         st.write("")
         st.write("")
         search = st.button("Search", type="primary", key="booked_search")
 
-    if search and start_str and end_str:
+    if search:
         try:
-            start_date = datetime.strptime(f"{year}-{start_str}", "%Y-%m-%d")
-            end_date = datetime.strptime(f"{year}-{end_str}", "%Y-%m-%d")
-        except ValueError:
-            st.error("Invalid date format. Use MM-DD (e.g., 01-01).")
-            return
-
-        if start_date > end_date:
-            st.error("Start date must be before end date.")
+            year, start_date, end_date = same_year_range(start_pick, end_pick)
+        except ValueError as e:
+            st.error(str(e))
             return
 
         with st.spinner('Scanning for fully booked dates...'):
@@ -583,32 +597,24 @@ def tab_fully_booked(year, service, spreadsheet, spreadsheet_id):
         st.caption("[MAYBE] = Stefano blank cell — may be available if asked.")
 
 
-def tab_turned_away(year, client):
+def tab_turned_away(client):
     """Tab 6: Turned-away inquiries for a specific date."""
     st.subheader("Turned-Away Inquiries")
     st.caption("Search for inquiries where we were full on a specific date.")
 
     col1, col2 = st.columns([1, 3])
     with col1:
-        date_input = st.text_input("Date (MM-DD)", key="turned_away_date", placeholder="07-05")
+        picked = date_picker("Date", "turned_away_date", default_date())
 
     if st.button("Search", key="turned_away_btn"):
-        if not date_input:
-            st.warning("Please enter a date.")
-            return
-
-        # Validate date
-        try:
-            datetime.strptime(f"{year}-{date_input}", "%Y-%m-%d")
-        except ValueError:
-            st.error("Invalid date format. Use MM-DD (e.g., 07-05).")
-            return
+        year, month_day = sheet_and_month_day(picked)
+        shown = date_heading(picked)
 
         with st.spinner("Searching inquiry tracker..."):
-            results = get_full_inquiries_for_date(date_input, client, year=int(year))
+            results = get_full_inquiries_for_date(month_day, client, year=int(year))
 
         if results:
-            st.markdown(f"Found **{len(results)}** turned-away inquiry(ies) for {date_input}:")
+            st.markdown(f"Found **{len(results)}** turned-away inquiry(ies) for {shown}:")
             for i, r in enumerate(results, 1):
                 tier = r.get('tier', 3)
                 age = r.get('inquiry_age_label', '')
@@ -633,7 +639,7 @@ def tab_turned_away(year, client):
                         st.caption(f"Decision: {r['decision_date']}")
                     st.divider()
         else:
-            st.info(f"No turned-away inquiries found for {date_input}.")
+            st.info(f"No turned-away inquiries found for {shown}.")
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -641,11 +647,7 @@ def tab_turned_away(year, client):
 def main():
     st.title("🎵 DJ Availability Checker")
 
-    # Year selection in sidebar
     with st.sidebar:
-        year = st.selectbox("Year", ["2026", "2027"], index=0)
-
-        st.markdown("---")
         st.markdown("### 🎨 Status Colors")
         st.markdown(
             f"{html_color('green', 'Green')} = Available to book<br>"
@@ -684,22 +686,22 @@ def main():
     ])
 
     with tab1:
-        tab_check_date(year, service, spreadsheet, spreadsheet_id, client)
+        tab_check_date(service, spreadsheet, spreadsheet_id, client)
 
     with tab2:
-        tab_date_range(year, service, spreadsheet, spreadsheet_id)
+        tab_date_range(service, spreadsheet, spreadsheet_id)
 
     with tab3:
-        tab_min_availability(year, service, spreadsheet, spreadsheet_id)
+        tab_min_availability(service, spreadsheet, spreadsheet_id)
 
     with tab4:
-        tab_dj_availability(year, service, spreadsheet, spreadsheet_id)
+        tab_dj_availability(service, spreadsheet, spreadsheet_id)
 
     with tab5:
-        tab_fully_booked(year, service, spreadsheet, spreadsheet_id)
+        tab_fully_booked(service, spreadsheet, spreadsheet_id)
 
     with tab6:
-        tab_turned_away(year, client)
+        tab_turned_away(client)
 
 
 if __name__ == "__main__":

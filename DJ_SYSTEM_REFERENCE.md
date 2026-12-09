@@ -55,7 +55,7 @@ Same functionality as terminal version in a desktop window with sidebar navigati
 **Launch locally:** `streamlit run dj_app.py`
 **Auth:** Streamlit secrets (`gcp_service_account` in `secrets.toml` / Cloud dashboard)
 
-Browser-based version for team access (primarily for company owners). Same 6 tabs as terminal options. Uses `init_google_sheets_from_dict()` with Streamlit secrets instead of local credentials file. Keep-alive via GitHub Actions cron (every 5 min) + UptimeRobot.
+Browser-based version for team access (primarily for company owners). Same 6 tabs as terminal options. The year comes from the date boxes (MM/DD/YYYY, 2026 through 2027), not a dropdown: one date on Check Date and Turned Away, Start and End on the range tabs, same year only. Years are bounded by `FIRST_DATE` / `LAST_DATE` in `dj_app.py`; a new year needs a `COLUMNS_<year>` map in dj_core first. Not in the web app, on purpose: Paul's own calendar lines and the caution-venues footnote (both read this Mac). Uses `init_google_sheets_from_dict()` with Streamlit secrets instead of local credentials file. Keep-alive via GitHub Actions cron (every 5 min) + UptimeRobot.
 
 ---
 
