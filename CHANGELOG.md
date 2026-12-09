@@ -26,6 +26,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `.github/workflows/keep-alive.yml`, the 5-minute curl cron. It never kept the app awake (see
   above), and GitHub ran it 5 to 16 hours apart on this quiet repo anyway.
 
+### Added
+- **Gallery Intake** (`gallery_intake.py`, `gallery_intake.scpt`, 29 tests). A photographer's
+  download folder in ~/Downloads becomes an archive folder on The Crate:
+  `MM-DD-YY - Name1 and Name2 - Venue/<Full Gallery|Sneak Peeks|Video>/` plus a text file of the
+  same base name (header, VENDORS, IG TAGS, POSTS, SOURCE). The wedding is identified from the
+  photos' EXIF (photographer, capture month-day) checked against the Gig DB over several years,
+  because a camera's year can be wrong (2025 on a 2026 wedding) and the file date is the
+  Lightroom export; a venue word in the folder or file names breaks the tie. iCloud placeholders
+  are downloaded first (per file: `brctl download` plus a one-byte read; on a folder `brctl` does
+  nothing; SF_DATALESS check); the copy is verified by name and size before
+  the source is deleted. An old archive folder for the same wedding is reused and renamed, its
+  freeform text kept under SOURCE. `button` shows the dialogs for Stream Deck
+  (`dj-checker-button gallery_intake.scpt`); `run`/`annotate` are for the sneak-peeks skill, which
+  adds the vendors. (2026-12-02) `adopt` restructures a wedding folder already on the drive; used
+  2026-12-03 to bring the 28 older folders into the same shape (35 tests). (2026-12-03)
+
 ### Fixed
 - **Web app read the wrong year.** The Streamlit app took the year from a "Year" dropdown in
   the sidebar (default 2026); the date box only gave the month and day. Henry entered

@@ -386,6 +386,7 @@ The Book Event, Cancel Booking and Assign DJ AppleScripts accept `--dry-run` and
 | **calendar_app.py** | Calendar.app writes for the buttons: launch guard, delete / retitle / create by `event id` |
 | test_calendar_app.py | Tests for calendar_app |
 | **assign_dj.py** | Move a TBA booking to the DJ Paul set in FileMaker (matrix + calendar) |
+| **gallery_intake.py** | File a photographer's gallery download on The Crate: identify the wedding (EXIF + Gig DB), rename, write the text file, move; `gallery_intake.scpt` for Stream Deck, `run`/`annotate` for the sneak-peeks skill |
 | assign_dj.scpt / assign_dj.applescript | AppleScript trigger for Assign DJ, and its source |
 | **backup_assigner.py** | Bulk backup DJ assignment with venue context |
 | backup_stats.py | Backup assignment counts per DJ per year |
