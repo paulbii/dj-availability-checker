@@ -177,6 +177,31 @@ def find_backup_dj(sheets, row_num, year, date_obj):
     return None
 
 
+# Cell statuses that mean a DJ (or the TBA column) is working an event that
+# day. SETUP and WEDFAIRE get no backup at booking time, so they don't keep one.
+REMAINING_BOOKING_STATUSES = {"booked", "reserved"}
+
+
+def remaining_bookings(row_data, cancelled_dj):
+    """
+    Columns, other than the cancelled DJ's, that still hold a booking on this
+    date: BOOKED or RESERVED in a DJ column or TBA. The AAG column is a venue
+    hold with no DJ attached, so it is skipped.
+
+    Non-empty means the backup DJ is still covering someone, and Cancel Booking
+    must not offer to clear them (2026-12-09: 1/23/27, Henry still booked,
+    Woody his backup, and the dialog asked anyway).
+    """
+    found = []
+    for name, val in row_data.items():
+        if name in (cancelled_dj, "AAG", "Date"):
+            continue
+        statuses = [s.strip().lower() for s in (val or "").split(",")]
+        if any(st in REMAINING_BOOKING_STATUSES for st in statuses):
+            found.append(name)
+    return found
+
+
 # ── Google Form ──────────────────────────────────────────────────────────────
 
 def open_cancel_form(booking):
@@ -429,9 +454,15 @@ class BookingCanceller:
                 else:
                     print(f"  ℹ️  Helper {helper} cell is \"{helper_current}\" (not SETUP) — left as is")
 
-        # Handle backup DJ
+        # Handle backup DJ. If anyone else is still booked that day, the
+        # backup is covering them: keep it and don't ask.
         remove_backup = False
-        if backup_dj:
+        still_booked = remaining_bookings(row_data, dj_name) if backup_dj else []
+        if backup_dj and still_booked:
+            others = ", ".join(still_booked)
+            print(f"  Keeping backup: {backup_dj} ({others} still booked this date)")
+            self.log(f"Backup: kept {backup_dj} ({others} still booked)")
+        elif backup_dj:
             if self.dry_run:
                 print(f"  [DRY RUN] Would ask about removing backup: {backup_dj}")
                 self.log(f"Backup: would ask about {backup_dj}")
