@@ -7,6 +7,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 <!-- Features in development go here -->
 
+### Added
+- **Keep-awake for the web app** (`keep_awake.py`, `com.bigfundj.checker-keepawake.plist`,
+  `wake_checker.scpt`). Streamlit Community Cloud sleeps an app after 12 hours without a
+  visitor, and a visitor is a browser session, not an HTTP GET: curl, UptimeRobot and the
+  GitHub Actions cron all got the Streamlit shell page with a 200 and never reset the timer,
+  which is why the app kept going to sleep. The script visits the app in headless Chromium
+  (Playwright, in the checker venv), clicks the sleep notice if it is up, waits for the Check
+  Date tab inside the app iframe (up to 3 minutes), holds the websocket 5 seconds and logs one
+  line to `~/Library/Logs/bigfun/checker-keepawake.log`. launchd runs it at 0, 4, 8, 12, 16 and
+  20 o'clock as a StartCalendarInterval job, which fires once on wake if the Mac slept through a
+  slot (a StartInterval job would skip it). After two failures in a row it pushes one Apple
+  Reminder. Stream Deck: `dj-checker-button wake_checker.scpt` wakes the app and opens it.
+  A laptop can only bridge the gap: closed overnight for 12 hours, the app sleeps until the lid
+  opens. Henry is writing the same thing for an always-on machine from the spec sent 12-08.
+
+### Removed
+- `.github/workflows/keep-alive.yml`, the 5-minute curl cron. It never kept the app awake (see
+  above), and GitHub ran it 5 to 16 hours apart on this quiet repo anyway.
+
 ### Fixed
 - **Web app read the wrong year.** The Streamlit app took the year from a "Year" dropdown in
   the sidebar (default 2026); the date box only gave the month and day. Henry entered

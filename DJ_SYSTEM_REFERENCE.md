@@ -55,7 +55,7 @@ Same functionality as terminal version in a desktop window with sidebar navigati
 **Launch locally:** `streamlit run dj_app.py`
 **Auth:** Streamlit secrets (`gcp_service_account` in `secrets.toml` / Cloud dashboard)
 
-Browser-based version for team access (primarily for company owners). Same 6 tabs as terminal options. Dates are typed as MM-DD-YY in plain text boxes (`07-11-27`; also `7-11-27`, `07/11/27`, `07/11/2027`), the same entry as the terminal and GUI, and Enter runs the check (each tab's inputs are a form). The year comes from what is typed (2026 through 2027), not a dropdown: one date on Check Date and Turned Away, Start and End on the range tabs, same year only; a blank End means Dec 31 of the Start year, and a blank Start on Fully Booked means Jan 1 of this year. Years are bounded by `FIRST_DATE` / `LAST_DATE` in `dj_app.py`; a new year needs a `COLUMNS_<year>` map in dj_core first. Not in the web app, on purpose: Paul's own calendar lines and the caution-venues footnote (both read this Mac). Uses `init_google_sheets_from_dict()` with Streamlit secrets instead of local credentials file. Keep-alive via GitHub Actions cron (every 5 min) + UptimeRobot.
+Browser-based version for team access (primarily for company owners). Same 6 tabs as terminal options. Dates are typed as MM-DD-YY in plain text boxes (`07-11-27`; also `7-11-27`, `07/11/27`, `07/11/2027`), the same entry as the terminal and GUI, and Enter runs the check (each tab's inputs are a form). The year comes from what is typed (2026 through 2027), not a dropdown: one date on Check Date and Turned Away, Start and End on the range tabs, same year only; a blank End means Dec 31 of the Start year, and a blank Start on Fully Booked means Jan 1 of this year. Years are bounded by `FIRST_DATE` / `LAST_DATE` in `dj_app.py`; a new year needs a `COLUMNS_<year>` map in dj_core first. Not in the web app, on purpose: Paul's own calendar lines and the caution-venues footnote (both read this Mac). Uses `init_google_sheets_from_dict()` with Streamlit secrets instead of local credentials file. Kept awake by `keep_awake.py` (see Streamlit Cloud under Deployment).
 
 ---
 
@@ -311,7 +311,7 @@ Each DJ has unique rules for determining availability based on cell value, bold 
 
 ### Streamlit Cloud
 
-Auto-deploys from the main branch on GitHub. Secrets are configured in the Streamlit Cloud dashboard under the app's settings. The keep-alive workflow (`.github/workflows/keep-alive.yml`) pings the app every 5 minutes via GitHub Actions cron. UptimeRobot also monitors the URL as a more reliable backup.
+Auto-deploys from the main branch on GitHub. Secrets are configured in the Streamlit Cloud dashboard under the app's settings. Community Cloud sleeps the app after 12 hours without a visitor, and only a real browser session counts: an HTTP GET (curl, UptimeRobot, the old GitHub Actions cron, removed 2026-12-09) gets Streamlit's shell page with a 200 whether the app is awake or asleep. `keep_awake.py` visits the app in headless Chromium (Playwright, in the checker venv), clicks the sleep notice if it is up, waits for the Check Date tab, holds 5 seconds and logs one line to `~/Library/Logs/bigfun/checker-keepawake.log`. launchd runs it every 4 hours (`com.bigfundj.checker-keepawake.plist`, StartCalendarInterval so a slot missed in sleep fires on wake; install with `cp` to `~/Library/LaunchAgents` and `launchctl bootstrap gui/$(id -u) ...`). Two failures in a row push one Apple Reminder. Paul's laptop is the bridge only: closed overnight the app sleeps until the lid opens. Henry has the spec for the same job on an always-on machine.
 
 ### Shipping an availability-rule change
 
@@ -331,6 +331,7 @@ So the one path is: edit, `git add` by name, `./release.sh "message"`. It runs t
 | Stefano Enforcer | `/Users/paulburchfield/bin/dj-checker-button stefano_maxed_enforcer.scpt` |
 | Nestldown Roster | `/Users/paulburchfield/bin/dj-checker-button run_nestldown_roster.scpt` |
 | Potential Availability | `/Users/paulburchfield/bin/dj-checker-button potential_availability.scpt` |
+| Wake checker | `/Users/paulburchfield/bin/dj-checker-button wake_checker.scpt` (wakes the Streamlit app and opens it; see Streamlit Cloud under Deployment) |
 | DJ Assignments page | `/Users/paulburchfield/bin/dj-checker-button publish_assignments_page.scpt` (rebuilds and uploads bigfundj.com/CLIENTS/assignments/2027/; the Python lives in `~/EA/projects/dj-capacity-2027`) |
 
 **Why a launcher (2026-09-19).** This repo is under `~/Documents`, which iCloud evicts, sometimes within minutes. Stream Deck starts processes with iCloud downloading turned off, so an evicted file fails instead of downloading: `script error -36` for a `.scpt`, `[Errno 11] Resource deadlock avoided` for a `.py`. `~/bin/dj-checker-button` sits outside iCloud, turns downloading on, then runs `osascript <script>`; everything it spawns inherits the setting. Running a `.scpt` straight from Stream Deck (Run AppleScript, or `osascript ...` as a shell command) skips that and will fail whenever the file has gone cold. From Terminal, plain `osascript <script>` is fine.

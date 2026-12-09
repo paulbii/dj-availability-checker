@@ -74,7 +74,7 @@ Everything below was built or significantly iterated on across our conversations
 
 | Artifact | Form | What It Does |
 |----------|------|--------------|
-| `.github/workflows/keep-alive.yml` | GitHub Actions | Pings Streamlit app every 5 minutes to prevent sleep. Also monitored by UptimeRobot (Paul's existing account). |
+| `keep_awake.py` + `com.bigfundj.checker-keepawake.plist` | Python + launchd | Visits the Streamlit app in a headless browser every 4 hours so it never sleeps. Replaced the GitHub Actions curl cron and UptimeRobot 2026-12-09: an HTTP GET never counted as a visitor. |
 
 ### Documentation
 
@@ -137,7 +137,7 @@ Everything below was built or significantly iterated on across our conversations
 ### Potential Improvements
 
 - **Auto-run turned-away lookup after cancellation.** cancel_booking.py opens the Google Form at the end, but doesn't automatically check for turned-away inquiries on the newly-freed date. Could add a step that runs the lookup and displays results in terminal.
-- **Keep-alive reliability.** GitHub Actions cron every 5 minutes isn't guaranteed to be precise. UptimeRobot is the more reliable mechanism. If the app still sleeps, consider a dedicated cron service.
+- **Keep-alive.** Solved 2026-12-09 with `keep_awake.py` (headless browser visit, launchd every 4 hours). The remaining gap is the laptop being closed; Henry has the spec for an always-on machine.
 - **Streamlit redeployment.** After pushing changes, Streamlit Cloud sometimes needs a manual reboot (Manage app → Reboot) to pick up changes.
 
 ---
@@ -193,7 +193,7 @@ The full codebase lives in the GitHub repo. The key files that were created or s
 - `dj_app.py` — Complete rewrite for feature parity (all 6 tabs), added Turned Away tab with tier coloring
 - `backup_assigner.py` — Added venue context from gig DB, one-per-line booking display, Cancel-to-stop
 - `gig_booking_manager.py` — Added booking context to backup dialog, Cancel returns STOP
-- `.github/workflows/keep-alive.yml` — Changed from every 10 hours to every 5 minutes
+- `.github/workflows/keep-alive.yml` — Changed from every 10 hours to every 5 minutes (removed 2026-12-09; it never worked, see `keep_awake.py`)
 
 ### Reference Documents (pre-existing, read but not heavily modified)
 

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- Visits the Streamlit availability checker every four hours so it never sleeps
+     (keep_awake.py in dj-availability-checker). StartCalendarInterval, not
+     StartInterval: a calendar job fires once on wake when the Mac slept through
+     a slot; an interval job skips it (man launchd.plist). The python -c prelude
+     turns on dataless-file materialization, since the repo sits under Documents
+     and iCloud evicts files there; launchd starts jobs with it off.
+     Install: cp to ~/Library/LaunchAgents/ then
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bigfundj.checker-keepawake.plist -->
+<dict>
+	<key>Label</key>
+	<string>com.bigfundj.checker-keepawake</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/paulburchfield/.local/share/dj-availability-checker/venv/bin/python</string>
+		<string>-c</string>
+		<string>import ctypes, runpy, sys; ctypes.CDLL(None).setiopolicy_np(3, 0, 2); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name="__main__")</string>
+		<string>/Users/paulburchfield/Documents/projects/dj-availability-checker/keep_awake.py</string>
+	</array>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>StandardErrorPath</key>
+	<string>/Users/paulburchfield/Library/Logs/bigfun/checker-keepawake.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/paulburchfield/Library/Logs/bigfun/checker-keepawake.log</string>
+	<key>StartCalendarInterval</key>
+	<array>
+		<dict><key>Hour</key><integer>0</integer><key>Minute</key><integer>5</integer></dict>
+		<dict><key>Hour</key><integer>4</integer><key>Minute</key><integer>5</integer></dict>
+		<dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>5</integer></dict>
+		<dict><key>Hour</key><integer>12</integer><key>Minute</key><integer>5</integer></dict>
+		<dict><key>Hour</key><integer>16</integer><key>Minute</key><integer>5</integer></dict>
+		<dict><key>Hour</key><integer>20</integer><key>Minute</key><integer>5</integer></dict>
+	</array>
+</dict>
+</plist>
