@@ -56,10 +56,48 @@ def render_dj_status(status):
 # the sidebar (default 2026) sent Henry the 2026 row for 2027/07/11 on
 # 2026-12-08: his window had the sidebar collapsed. Each year is its own
 # Matrix sheet, so a range stays inside one year.
+#
+# Dates are typed as MM-DD-YY in a plain text box, the way the terminal and GUI
+# versions take them (Paul, 2026-12-08: the calendar widget was slower than
+# typing). Each tab's inputs sit in a form, so Enter runs the check.
 
 FIRST_DATE = date(2026, 1, 1)      # first year with a Matrix sheet the app knows
 LAST_DATE = date(2027, 12, 31)     # dj_core.get_columns_for_year knows 2026 and 2027
-DATE_FORMAT = "MM/DD/YYYY"
+DATE_HINT = "MM-DD-YY, e.g. 07-11-27"
+_TYPED_FORMATS = ("%m-%d-%y", "%m-%d-%Y", "%m/%d/%y", "%m/%d/%Y")
+
+
+def parse_typed_date(text):
+    """'07-11-27' -> date(2027, 7, 11). Also takes 7-11-27, 07/11/27, 07/11/2027
+    and 07-11-2027. ValueError with a one-line message when blank, unreadable,
+    or outside the years that have a Matrix sheet."""
+    text = (text or "").strip()
+    if not text:
+        raise ValueError(f"Enter a date as {DATE_HINT}.")
+    for fmt in _TYPED_FORMATS:
+        try:
+            picked = datetime.strptime(text, fmt).date()
+            break
+        except ValueError:
+            continue
+    else:
+        raise ValueError(f"Could not read '{text}'. Use {DATE_HINT}.")
+    if not FIRST_DATE <= picked <= LAST_DATE:
+        raise ValueError(f"{picked:%m-%d-%y} is outside {FIRST_DATE.year}-{LAST_DATE.year}, "
+                         f"the years with a Matrix sheet.")
+    return picked
+
+
+def typed_range(start_text, end_text, blank_start=None):
+    """Typed Start and End -> (date, date). A blank End means Dec 31 of the
+    Start year. A blank Start is an error unless blank_start says what it means."""
+    if blank_start is not None and not (start_text or "").strip():
+        start = blank_start
+    else:
+        start = parse_typed_date(start_text)
+    if not (end_text or "").strip():
+        return start, date(start.year, 12, 31)
+    return start, parse_typed_date(end_text)
 
 
 def sheet_and_month_day(d):
@@ -89,20 +127,19 @@ def default_date(today=None):
     return today if FIRST_DATE <= today <= LAST_DATE else FIRST_DATE
 
 
-def date_picker(label, key, value):
-    return st.date_input(label, value=value, min_value=FIRST_DATE, max_value=LAST_DATE,
-                         format=DATE_FORMAT, key=key)
+def date_box(label, key, placeholder="07-11-27"):
+    """A plain text box for one date. Returns the text typed; parse_typed_date reads it."""
+    return st.text_input(label, key=key, placeholder=placeholder,
+                         help=f"Type {DATE_HINT}. The year comes from what you type. Enter runs it.")
 
 
-def range_pickers(prefix, start_default=None, end_default=None):
-    """Start and End date boxes side by side. Returns (start, end) as dates."""
-    start_default = start_default or default_date()
-    end_default = end_default or date(start_default.year, 12, 31)
+def range_boxes(prefix, start_placeholder="07-11-27"):
+    """Start and End text boxes side by side. Returns the two strings typed."""
     col_a, col_b = st.columns(2)
     with col_a:
-        start = date_picker("Start", f"{prefix}_start", start_default)
+        start = date_box("Start", f"{prefix}_start", start_placeholder)
     with col_b:
-        end = date_picker("End", f"{prefix}_end", end_default)
+        end = date_box("End", f"{prefix}_end", "blank = Dec 31")
     return start, end
 
 
@@ -118,14 +155,11 @@ def tab_check_date(service, spreadsheet, spreadsheet_id, client):
     col1, col2 = st.columns([2, 3])
 
     with col1:
-        date_input = date_picker("Date", "single_date", default_date())
-
-        btn_col1, btn_col2 = st.columns([2, 1])
-        with btn_col1:
-            check_button = st.button("Check Availability", type="primary",
-                                     use_container_width=True, key="single_check")
-        with btn_col2:
-            refresh_button = st.button("🔄 Refresh", help="Clear cache & fetch fresh data", use_container_width=True)
+        with st.form("single_form", border=False):
+            typed = date_box("Date", "single_date")
+            check_button = st.form_submit_button("Check Availability", type="primary",
+                                                 use_container_width=True)
+        refresh_button = st.button("🔄 Refresh", help="Clear cache & fetch fresh data")
 
         if refresh_button:
             clear_gig_cache()
@@ -133,7 +167,12 @@ def tab_check_date(service, spreadsheet, spreadsheet_id, client):
             st.rerun()
 
         if check_button:
-            year, month_day = sheet_and_month_day(date_input)
+            try:
+                picked = parse_typed_date(typed)
+            except ValueError as e:
+                st.error(str(e))
+                return
+            year, month_day = sheet_and_month_day(picked)
 
             with st.spinner('Checking availability...'):
                 result = get_date_availability_data(year, month_day, service, spreadsheet, spreadsheet_id)
@@ -291,19 +330,20 @@ def tab_check_date(service, spreadsheet, spreadsheet_id, client):
 def tab_date_range(service, spreadsheet, spreadsheet_id):
     """Query availability across a date range."""
 
-    col1, col2, col3 = st.columns([2, 1, 1])
-    with col1:
-        start_pick, end_pick = range_pickers("range")
-    with col2:
-        day_filter = st.selectbox("Day Filter", ["All Days", "Saturday", "Sunday", "Weekend", "Weekday"], key="range_filter")
-    with col3:
-        st.write("")  # spacer
-        st.write("")
-        search = st.button("Search", type="primary", key="range_search")
+    with st.form("range_form", border=False):
+        col1, col2, col3 = st.columns([2, 1, 1])
+        with col1:
+            start_text, end_text = range_boxes("range")
+        with col2:
+            day_filter = st.selectbox("Day Filter", ["All Days", "Saturday", "Sunday", "Weekend", "Weekday"], key="range_filter")
+        with col3:
+            st.write("")  # spacer
+            st.write("")
+            search = st.form_submit_button("Search", type="primary")
 
     if search:
         try:
-            year, start_date, end_date = same_year_range(start_pick, end_pick)
+            year, start_date, end_date = same_year_range(*typed_range(start_text, end_text))
         except ValueError as e:
             st.error(str(e))
             return
@@ -367,21 +407,22 @@ def tab_date_range(service, spreadsheet, spreadsheet_id):
 def tab_min_availability(service, spreadsheet, spreadsheet_id):
     """Find dates with minimum available spots."""
 
-    col1, col2, col3, col4 = st.columns([2, 0.7, 1, 1])
-    with col1:
-        start_pick, end_pick = range_pickers("min")
-    with col2:
-        min_spots = st.number_input("Min Spots", min_value=0, max_value=5, value=1, key="min_spots")
-    with col3:
-        day_filter = st.selectbox("Day Filter", ["All Days", "Saturday", "Sunday", "Weekend", "Weekday"], key="min_filter")
-    with col4:
-        st.write("")
-        st.write("")
-        search = st.button("Search", type="primary", key="min_search")
+    with st.form("min_form", border=False):
+        col1, col2, col3, col4 = st.columns([2, 0.7, 1, 1])
+        with col1:
+            start_text, end_text = range_boxes("min")
+        with col2:
+            min_spots = st.number_input("Min Spots", min_value=0, max_value=5, value=1, key="min_spots")
+        with col3:
+            day_filter = st.selectbox("Day Filter", ["All Days", "Saturday", "Sunday", "Weekend", "Weekday"], key="min_filter")
+        with col4:
+            st.write("")
+            st.write("")
+            search = st.form_submit_button("Search", type="primary")
 
     if search:
         try:
-            year, start_date, end_date = same_year_range(start_pick, end_pick)
+            year, start_date, end_date = same_year_range(*typed_range(start_text, end_text))
         except ValueError as e:
             st.error(str(e))
             return
@@ -443,24 +484,24 @@ def tab_min_availability(service, spreadsheet, spreadsheet_id):
 def tab_dj_availability(service, spreadsheet, spreadsheet_id):
     """Check a specific DJ's availability across a date range."""
 
-    col1, col2, col3 = st.columns([2, 1, 1])
-    with col1:
-        start_pick, end_pick = range_pickers("dj")
-    with col2:
-        dj_names = ["Henry", "Woody", "Paul", "Stefano", "Felipe"]
-        if start_pick.year >= 2027:
-            dj_names.append("Stephanie")
-        dj_name = st.selectbox("DJ", dj_names, key="dj_select")
-    with col3:
-        st.write("")
-        st.write("")
-        search = st.button("Search", type="primary", key="dj_search")
+    with st.form("dj_form", border=False):
+        col1, col2, col3 = st.columns([2, 1, 1])
+        with col1:
+            start_text, end_text = range_boxes("dj")
+        with col2:
+            # Stephanie has a Matrix column in both 2026 and 2027 (get_columns_for_year).
+            dj_names = ["Henry", "Woody", "Paul", "Stefano", "Felipe", "Stephanie"]
+            dj_name = st.selectbox("DJ", dj_names, key="dj_select")
+        with col3:
+            st.write("")
+            st.write("")
+            search = st.form_submit_button("Search", type="primary")
 
     if search:
         auto_clear_stale_cache(60)
 
         try:
-            year, start_date, end_date = same_year_range(start_pick, end_pick)
+            year, start_date, end_date = same_year_range(*typed_range(start_text, end_text))
         except ValueError as e:
             st.error(str(e))
             return
@@ -536,18 +577,20 @@ def tab_dj_availability(service, spreadsheet, spreadsheet_id):
 def tab_fully_booked(service, spreadsheet, spreadsheet_id):
     """List all fully booked dates in a range."""
 
-    col1, col2 = st.columns([2, 1])
-    with col1:
-        this_year = default_date().year
-        start_pick, end_pick = range_pickers("booked", date(this_year, 1, 1), date(this_year, 12, 31))
-    with col2:
-        st.write("")
-        st.write("")
-        search = st.button("Search", type="primary", key="booked_search")
+    jan_1 = date(default_date().year, 1, 1)
+    with st.form("booked_form", border=False):
+        col1, col2 = st.columns([2, 1])
+        with col1:
+            start_text, end_text = range_boxes("booked", start_placeholder=f"blank = {jan_1:%m-%d-%y}")
+        with col2:
+            st.write("")
+            st.write("")
+            search = st.form_submit_button("Search", type="primary")
 
     if search:
         try:
-            year, start_date, end_date = same_year_range(start_pick, end_pick)
+            year, start_date, end_date = same_year_range(
+                *typed_range(start_text, end_text, blank_start=jan_1))
         except ValueError as e:
             st.error(str(e))
             return
@@ -604,9 +647,16 @@ def tab_turned_away(client):
 
     col1, col2 = st.columns([1, 3])
     with col1:
-        picked = date_picker("Date", "turned_away_date", default_date())
+        with st.form("turned_away_form", border=False):
+            typed = date_box("Date", "turned_away_date")
+            search = st.form_submit_button("Search")
 
-    if st.button("Search", key="turned_away_btn"):
+    if search:
+        try:
+            picked = parse_typed_date(typed)
+        except ValueError as e:
+            st.error(str(e))
+            return
         year, month_day = sheet_and_month_day(picked)
         shown = date_heading(picked)
 

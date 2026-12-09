@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   mocked and pins a 2027 date to the 2027 sheet (9 tests). Checked against `check_2027` on
   07-11-27 with live data: identical lines. The terminal and GUI never had the bug, since
   each year is its own script. (2026-12-08)
+- **Web app dates are typed, not picked.** The calendar widget that replaced the dropdown was slower than typing (Paul, 2026-12-08). Every date box is now plain text, `07-11-27` like the terminal and GUI (also `7-11-27`, `07/11/27`, `07/11/2027`), and each tab's inputs sit in a form so Enter runs the check. Blank End = Dec 31 of the Start year; blank Start on Fully Booked = Jan 1. Unreadable text, a date with no year, or a year without a Matrix sheet gets a one-line error before any lookup. The DJ tab lists Stephanie for both years (she has a column in each). `tests/test_dj_app.py` is 17 tests; checked in Safari on the local app: 07-11-27 by Enter gave the 2027 row, 12-01-27 with End blank gave Dec 1-31, `12-01` gave the error. (2026-12-08)
 - **Calendar deletes never worked by id.** `calendar_app.delete_events` ran
   `delete (event id "X")`, which Calendar.app answers with `Can't get event id … (-1728)`
   even for an id that `get` resolves; `set ev to event id "X"` then `delete ev` removes it
