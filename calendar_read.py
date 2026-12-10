@@ -17,6 +17,14 @@ from zoneinfo import ZoneInfo
 
 TIMEZONE = ZoneInfo("America/Los_Angeles")
 CALDAV_SERVICE = "bigfun-caldav"
+# The scheduling account: organizer of every Gigs event. Deletes go out under it
+# so the server removes the event and marks each attendee copy CANCELLED. A
+# delete sent under Paul's own account, or through Calendar.app, lands on his
+# attendee copy and goes out as a DECLINE (2026-12-09, 1/23/27 Oceano).
+CALDAV_WRITE_SERVICE = "bigfun-caldav-schedule"
+CALENDAR_NAME = "Gigs"                      # the booking calendar every button writes to
+ORGANIZER_EMAIL = "scheduling@bigfundj.com"
+ORGANIZER_NAME = "BIG FUN Scheduling Administrator"
 
 # Direct URLs: these calendars live in the shared BIG FUN calendar home, not in
 # the logged-in principal's own calendar list, so they can't be found by name.
@@ -41,6 +49,10 @@ class CalendarReadError(Exception):
     """The calendar could not be read. Never means 'no events'."""
 
 
+class CalendarWriteError(Exception):
+    """A delete could not be carried out. The event may still be on the calendar."""
+
+
 class CalendarNotConfigured(CalendarReadError):
     """This machine has no CalDAV credentials, so there is nothing to read
     from. Different from a read that was tried and failed."""
@@ -52,15 +64,20 @@ CalEvent = namedtuple("CalEvent", "calendar summary all_day start end")
 
 
 def _connect(names):
-    """Return {name: caldav.Calendar} for the named calendars."""
+    """Return {name: caldav.Calendar} for the named calendars (read account)."""
+    return _connect_with_service(CALDAV_SERVICE, names)
+
+
+def _connect_with_service(service, names):
+    """Return {name: caldav.Calendar} using the Keychain item `service`."""
     import caldav
     import keyring
 
-    url = keyring.get_password(CALDAV_SERVICE, "url")
-    username = keyring.get_password(CALDAV_SERVICE, "username")
-    password = keyring.get_password(CALDAV_SERVICE, "password")
+    url = keyring.get_password(service, "url")
+    username = keyring.get_password(service, "username")
+    password = keyring.get_password(service, "password")
     if not all([url, username, password]):
-        raise CalendarNotConfigured("No CalDAV credentials found in Keychain (bigfun-caldav). Run setup_caldav.py first.")
+        raise CalendarNotConfigured(f"No CalDAV credentials found in Keychain ({service}). Run setup_caldav.py first.")
 
     client = caldav.DAVClient(url=url, username=username, password=password)
     return {name: caldav.Calendar(client=client, url=CALENDAR_URLS[name]) for name in names}
@@ -199,3 +216,157 @@ def fetch_day_events(calendar_name, day, connect=_connect):
         raise CalendarReadError(f"{type(e).__name__}: {e}") from e
 
     return sorted(found, key=lambda pair: pair[1])
+
+
+def _connect_as_organizer(names):
+    return _connect_with_service(CALDAV_WRITE_SERVICE, names)
+
+
+def delete_events(calendar_name, uids, connect=_connect_as_organizer):
+    """Delete the events with these iCalendar UIDs from one master calendar,
+    as the scheduling account (the organizer). Returns how many were deleted.
+
+    Raises CalendarWriteError on any failure, including a uid the server does
+    not have: the caller must tell Paul, because an event may still be on the
+    calendar. The ones deleted before the failure are gone.
+    """
+    if calendar_name not in CALENDAR_URLS:
+        raise CalendarWriteError(f"Unknown calendar: {calendar_name}")
+    try:
+        calendar = connect([calendar_name])[calendar_name]
+    except Exception as e:
+        raise CalendarWriteError(f"{type(e).__name__}: {e}") from e
+
+    count = 0
+    for uid in uids:
+        try:
+            calendar.event_by_uid(uid).delete()
+        except Exception as e:
+            raise CalendarWriteError(
+                f"{type(e).__name__}: {e} (uid {uid}; {count} of {len(uids)} deleted)") from e
+        count += 1
+    return count
+
+
+# ---------------------------------------------------------------------------
+# Writes. Every write goes out as the scheduling account, the organizer of
+# every Gigs event, so the server does the scheduling: an ATTENDEE on a PUT
+# is delivered as an invitation (SCHEDULE-STATUS 1.2; Henry received and
+# accepted one 2026-12-09), a DELETE cancels it. Calendar.app is not involved
+# any more: its `event id` lookup ignored the calendar scope and edited the
+# DJ's attendee copy instead of the Gigs event.
+# ---------------------------------------------------------------------------
+
+def _organizer():
+    from icalendar import vCalAddress, vText
+    org = vCalAddress(f"mailto:{ORGANIZER_EMAIL}")
+    org.params["CN"] = vText(ORGANIZER_NAME)
+    return org
+
+
+def _attendee(email):
+    from icalendar import vCalAddress, vText
+    att = vCalAddress(f"mailto:{email}")
+    att.params["CUTYPE"] = vText("INDIVIDUAL")
+    att.params["ROLE"] = vText("REQ-PARTICIPANT")
+    att.params["PARTSTAT"] = vText("NEEDS-ACTION")
+    att.params["RSVP"] = vText("TRUE")
+    return att
+
+
+def build_event_ics(title, start, end, location="", allday=False, invitee_email=None):
+    """The iCalendar text for one new event. `start`/`end` are naive Pacific
+    datetimes; an all-day event covers the day of `start` and `end` is ignored.
+    Returns the text; the UID is inside it."""
+    import uuid
+    from icalendar import Calendar, Event
+
+    cal = Calendar()
+    cal.add("PRODID", "-//BIG FUN Disc Jockeys//dj-availability-checker//EN")
+    cal.add("VERSION", "2.0")
+    ev = Event()
+    ev.add("UID", str(uuid.uuid4()).upper())
+    ev.add("DTSTAMP", datetime.datetime.now(datetime.timezone.utc))
+    ev.add("SUMMARY", title)
+    if allday:
+        day = start.date() if isinstance(start, datetime.datetime) else start
+        ev.add("DTSTART", day)
+        ev.add("DTEND", day + datetime.timedelta(days=1))
+    else:
+        ev.add("DTSTART", start.replace(tzinfo=TIMEZONE))
+        ev.add("DTEND", end.replace(tzinfo=TIMEZONE))
+    if location:
+        ev.add("LOCATION", location)
+    ev.add("SEQUENCE", 0)
+    ev["ORGANIZER"] = _organizer()
+    if invitee_email:
+        ev.add("ATTENDEE", _attendee(invitee_email))
+    cal.add_component(ev)
+    return cal.to_ical().decode("utf-8")
+
+
+def create_event(calendar_name, title, start, end, location="", allday=False,
+                 invitee_email=None, connect=_connect_as_organizer):
+    """Create one event on a master calendar as the organizer; the server
+    sends the invitation when there is an invitee. Returns the new UID.
+    Raises CalendarWriteError on any failure."""
+    if calendar_name not in CALENDAR_URLS:
+        raise CalendarWriteError(f"Unknown calendar: {calendar_name}")
+    ics = build_event_ics(title, start, end, location=location, allday=allday,
+                          invitee_email=invitee_email)
+    try:
+        calendar = connect([calendar_name])[calendar_name]
+        saved = calendar.save_event(ics)
+    except Exception as e:
+        raise CalendarWriteError(f"{type(e).__name__}: {e}") from e
+    return str(saved.icalendar_component.get("UID"))
+
+
+def retitle_and_invite(calendar_name, uid, title, invitee_email, connect=_connect_as_organizer):
+    """Rename an event and add an attendee (Assign DJ: `[UP] Couple` becomes
+    `[HK] Couple` with Henry invited). The organizer line is added when the
+    event has none, since an attendee without an organizer is not scheduled.
+
+    The edit is PUT straight through the client, not `event.save()`: the
+    library sends If-Match / If-Schedule-Tag-Match with the tags it read, and
+    this server has already rewritten the event behind them (it bumps SEQUENCE
+    and adds scheduling parameters on create), so save() came back 403
+    Forbidden (2026-12-09). Raises CalendarWriteError on any failure, including
+    an unknown uid.
+    """
+    if calendar_name not in CALENDAR_URLS:
+        raise CalendarWriteError(f"Unknown calendar: {calendar_name}")
+    try:
+        event = connect([calendar_name])[calendar_name].event_by_uid(uid)
+        cal = event.icalendar_instance
+        ev = next(c for c in cal.walk("VEVENT"))
+        ev["SUMMARY"] = title
+        if "ORGANIZER" not in ev:
+            ev["ORGANIZER"] = _organizer()
+        ev.add("ATTENDEE", _attendee(invitee_email))
+        ev["SEQUENCE"] = int(ev.get("SEQUENCE", 0)) + 1
+        ev.pop("DTSTAMP", None)
+        ev.add("DTSTAMP", datetime.datetime.now(datetime.timezone.utc))
+        response = event.client.put(event.url, cal.to_ical(),
+                                    {"Content-Type": "text/calendar; charset=utf-8"})
+        if response.status >= 300:
+            raise CalendarWriteError(f"PUT returned {response.status} (uid {uid})")
+    except CalendarWriteError:
+        raise
+    except Exception as e:
+        raise CalendarWriteError(f"{type(e).__name__}: {e} (uid {uid})") from e
+
+
+class CalendarWriter:
+    """The object the buttons hand around (and tests fake): the two edits
+    Book Event and Assign DJ need, on the Gigs calendar."""
+
+    def __init__(self, calendar_name=CALENDAR_NAME):
+        self.calendar_name = calendar_name
+
+    def create_event(self, title, start, end, location="", allday=False, invitee_email=None):
+        return create_event(self.calendar_name, title, start, end, location=location,
+                            allday=allday, invitee_email=invitee_email)
+
+    def retitle_and_invite(self, uid, title, invitee_email):
+        return retitle_and_invite(self.calendar_name, uid, title, invitee_email)

@@ -80,7 +80,6 @@ class TestCancelFlowBackupDialog(unittest.TestCase):
         with patch.object(cancel_booking, "parse_booking_data", return_value=_booking()), \
              patch.object(cancel_booking, "SheetsClient", return_value=sheets), \
              patch.object(cancel_booking, "ask_remove_backup", ask), \
-             patch.object(cancel_booking, "CalendarApp", MagicMock()), \
              patch.object(cancel_booking, "delete_booking_calendar_event",
                           return_value=("deleted", 1)), \
              patch.object(cancel_booking, "show_notification"), \

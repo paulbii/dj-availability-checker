@@ -12,11 +12,13 @@ stood in for by a fake app. No Google Sheets or Calendar access required.
 
 import subprocess
 import unittest
+from unittest import mock
 from datetime import datetime
 from unittest.mock import patch, MagicMock
 
 import cancel_booking
-from calendar_app import CalendarAppError
+import calendar_read
+from calendar_read import CalendarWriteError
 from cancel_booking import (
     acceptable_event_titles,
     delete_booking_calendar_event,
@@ -87,142 +89,162 @@ def broken_listing(calendar_name, day):
 
 
 class FakeApp:
-    """Stands in for calendar_app.CalendarApp: records the uids it was asked to delete."""
+    """Stands in for calendar_read.delete_events (the CalDAV delete as the
+    scheduling account): records the uids it was asked to delete. Installed
+    with `with app.installed():`."""
 
     def __init__(self, fail=None):
         self.deleted = []
         self.fail = fail
 
-    def delete_events(self, uids):
+    def __call__(self, calendar_name, uids):
         if self.fail:
-            raise CalendarAppError(self.fail)
+            raise CalendarWriteError(self.fail)
         self.deleted.extend(uids)
         return len(uids)
+
+    def installed(self):
+        return mock.patch.object(calendar_read, "delete_events", self)
 
 
 class TestDeleteBookingEvent(unittest.TestCase):
     """Result protocol: ('deleted', n) | ('not_found', 0) | ('ambiguous', titles) | ('error', msg).
 
     The day's events come from CalDAV as (uid, title); the matching ones are
-    handed to CalendarApp.delete_events by uid. Calendar.app itself is never
-    scanned (test_calendar_app proves the runner has no `whose`)."""
+    deleted over CalDAV by uid as the scheduling account (calendar_read.delete_events)."""
 
     def test_exact_match_deleted_by_id(self):
         app = FakeApp()
-        status, payload = delete_booking_calendar_event(
-            DATE, "[PB]", [TITLE], fetch_day=listing_of(("u1", TITLE)), app=app)
+        with app.installed():
+            status, payload = delete_booking_calendar_event(
+            DATE, "[PB]", [TITLE], fetch_day=listing_of(("u1", TITLE)))
         self.assertEqual((status, payload), ("deleted", 1))
         self.assertEqual(app.deleted, ["u1"])
 
     def test_swapped_name_order_is_deleted(self):
         app = FakeApp()
-        status, payload = delete_booking_calendar_event(
+        with app.installed():
+            status, payload = delete_booking_calendar_event(
             DATE, "[PB]", acceptable_event_titles(booking_stub("Julie and Jaylin")),
-            fetch_day=listing_of(("u1", "[PB] Jaylin and Julie")), app=app)
+            fetch_day=listing_of(("u1", "[PB] Jaylin and Julie")))
         self.assertEqual((status, payload), ("deleted", 1))
         self.assertEqual(app.deleted, ["u1"])
 
     def test_match_is_case_insensitive(self):
         app = FakeApp()
-        status, _ = delete_booking_calendar_event(
-            DATE, "[PB]", [TITLE], fetch_day=listing_of(("u1", "[pb] JULIE and Jaylin")), app=app)
+        with app.installed():
+            status, _ = delete_booking_calendar_event(
+            DATE, "[PB]", [TITLE], fetch_day=listing_of(("u1", "[pb] JULIE and Jaylin")))
         self.assertEqual(status, "deleted")
         self.assertEqual(app.deleted, ["u1"])
 
     def test_duplicate_exact_matches_all_deleted(self):
         app = FakeApp()
-        status, payload = delete_booking_calendar_event(
-            DATE, "[PB]", [TITLE], fetch_day=listing_of(("u1", TITLE), ("u2", TITLE)), app=app)
+        with app.installed():
+            status, payload = delete_booking_calendar_event(
+            DATE, "[PB]", [TITLE], fetch_day=listing_of(("u1", TITLE), ("u2", TITLE)))
         self.assertEqual((status, payload), ("deleted", 2))
         self.assertEqual(app.deleted, ["u1", "u2"])
 
     def test_empty_day_is_not_found(self):
         app = FakeApp()
-        status, payload = delete_booking_calendar_event(
-            DATE, "[PB]", [TITLE], fetch_day=listing_of(), app=app)
+        with app.installed():
+            status, payload = delete_booking_calendar_event(
+            DATE, "[PB]", [TITLE], fetch_day=listing_of())
         self.assertEqual((status, payload), ("not_found", 0))
         self.assertEqual(app.deleted, [])
 
     def test_other_dj_only_is_not_found(self):
         app = FakeApp()
-        status, _ = delete_booking_calendar_event(
-            DATE, "[PB]", [TITLE], fetch_day=listing_of(("u5", "[HK] Julie and Jaylin")), app=app)
+        with app.installed():
+            status, _ = delete_booking_calendar_event(
+            DATE, "[PB]", [TITLE], fetch_day=listing_of(("u5", "[HK] Julie and Jaylin")))
         self.assertEqual(status, "not_found")
         self.assertEqual(app.deleted, [])
 
     def test_initials_match_but_wrong_title_deletes_nothing(self):
         app = FakeApp()
-        status, payload = delete_booking_calendar_event(
-            DATE, "[PB]", [TITLE], fetch_day=listing_of(("u2", "[PB] Chen and Lee")), app=app)
+        with app.installed():
+            status, payload = delete_booking_calendar_event(
+            DATE, "[PB]", [TITLE], fetch_day=listing_of(("u2", "[PB] Chen and Lee")))
         self.assertEqual(status, "ambiguous")
         self.assertEqual(payload, ["[PB] Chen and Lee"])
         self.assertEqual(app.deleted, [])
 
     def test_ambiguous_lists_every_other_booking_for_the_dj(self):
         app = FakeApp()
-        status, payload = delete_booking_calendar_event(
+        with app.installed():
+            status, payload = delete_booking_calendar_event(
             DATE, "[PB]", [TITLE],
-            fetch_day=listing_of(("u2", "[PB] Chen and Lee"), ("u3", "[PB] Smith Wedding")), app=app)
+            fetch_day=listing_of(("u2", "[PB] Chen and Lee"), ("u3", "[PB] Smith Wedding")))
         self.assertEqual(status, "ambiguous")
         self.assertEqual(payload, ["[PB] Chen and Lee", "[PB] Smith Wedding"])
 
     def test_backup_and_hold_events_are_never_candidates(self):
         app = FakeApp()
-        status, _ = delete_booking_calendar_event(
+        with app.installed():
+            status, _ = delete_booking_calendar_event(
             DATE, "[PB]", [TITLE],
             fetch_day=listing_of(("u3", "[PB] BACKUP DJ"), ("u4", "[PB] Hold to DJ"),
-                                 ("u5", "[PB] OK to Book")), app=app)
+                                 ("u5", "[PB] OK to Book")))
         self.assertEqual(status, "not_found")
         self.assertEqual(app.deleted, [])
 
     def test_caldav_read_failure_is_error_not_not_found(self):
         app = FakeApp()
-        status, payload = delete_booking_calendar_event(
-            DATE, "[PB]", [TITLE], fetch_day=broken_listing, app=app)
+        with app.installed():
+            status, payload = delete_booking_calendar_event(
+            DATE, "[PB]", [TITLE], fetch_day=broken_listing)
         self.assertEqual(status, "error")
         self.assertIn("server down", payload)
         self.assertEqual(app.deleted, [])
 
-    def test_calendar_app_failure_is_error_with_its_message(self):
+    def test_write_failure_is_error_with_its_message(self):
         """The 7/29 and 11/3 incidents: a Calendar.app failure must never read as 'no events found'."""
-        app = FakeApp(fail="Calendar.app did not answer within 60s")
-        status, payload = delete_booking_calendar_event(
-            DATE, "[PB]", [TITLE], fetch_day=listing_of(("u1", TITLE)), app=app)
+        app = FakeApp(fail="CalDAV: 500 Internal Server Error")
+        with app.installed():
+            status, payload = delete_booking_calendar_event(
+            DATE, "[PB]", [TITLE], fetch_day=listing_of(("u1", TITLE)))
         self.assertEqual(status, "error")
-        self.assertIn("60s", payload)
+        self.assertIn("500", payload)
 
 
 class TestDeleteBackupEvent(unittest.TestCase):
 
     def test_deleted_by_id(self):
         app = FakeApp()
-        status, payload = delete_backup_calendar_event(
-            DATE, "Felipe", fetch_day=listing_of(("u9", "[FS] BACKUP DJ"), ("u1", TITLE)), app=app)
+        with app.installed():
+            status, payload = delete_backup_calendar_event(
+            DATE, "Felipe", fetch_day=listing_of(("u9", "[FS] BACKUP DJ"), ("u1", TITLE)))
         self.assertEqual((status, payload), ("deleted", 1))
         self.assertEqual(app.deleted, ["u9"])
 
     def test_other_djs_backup_is_left_alone(self):
         app = FakeApp()
-        status, _ = delete_backup_calendar_event(
-            DATE, "Felipe", fetch_day=listing_of(("u8", "[HK] BACKUP DJ")), app=app)
+        with app.installed():
+            status, _ = delete_backup_calendar_event(
+            DATE, "Felipe", fetch_day=listing_of(("u8", "[HK] BACKUP DJ")))
         self.assertEqual(status, "not_found")
         self.assertEqual(app.deleted, [])
 
     def test_empty_day_is_not_found(self):
         app = FakeApp()
-        status, _ = delete_backup_calendar_event(DATE, "Felipe", fetch_day=listing_of(), app=app)
+        with app.installed():
+            status, _ = delete_backup_calendar_event(DATE, "Felipe", fetch_day=listing_of())
         self.assertEqual(status, "not_found")
 
     def test_caldav_read_failure_is_error(self):
         app = FakeApp()
-        status, payload = delete_backup_calendar_event(DATE, "Felipe", fetch_day=broken_listing, app=app)
+        with app.installed():
+            status, payload = delete_backup_calendar_event(DATE, "Felipe", fetch_day=broken_listing)
         self.assertEqual(status, "error")
         self.assertIn("server down", payload)
 
-    def test_calendar_app_failure_is_error(self):
+    def test_write_failure_is_error(self):
         app = FakeApp(fail="boom")
-        status, payload = delete_backup_calendar_event(
-            DATE, "Felipe", fetch_day=listing_of(("u9", "[FS] BACKUP DJ")), app=app)
+        with app.installed():
+            status, payload = delete_backup_calendar_event(
+            DATE, "Felipe", fetch_day=listing_of(("u9", "[FS] BACKUP DJ")))
         self.assertEqual((status, payload), ("error", "boom"))
 
 

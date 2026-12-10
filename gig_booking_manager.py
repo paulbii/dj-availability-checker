@@ -78,7 +78,7 @@ from dj_core import (
 # CONFIGURATION (local to booking manager)
 # =============================================================================
 
-from calendar_app import CALENDAR_NAME, CalendarApp, CalendarAppError  # CALENDAR_NAME re-exported for the other buttons
+from calendar_read import CALENDAR_NAME, CalendarWriter, CalendarWriteError  # CALENDAR_NAME re-exported for the other buttons
 
 # Google Form for booking log
 BOOKING_LOG_FORM_URL = "https://docs.google.com/forms/d/e/1FAIpQLScNrxG2zvtJ-3BAh72xUkN_UinzRC66n1j3zACGqsC_62Do7w/viewform"
@@ -88,6 +88,9 @@ FORM_FIELDS = {
     "venue": "entry.2004165625",
     "status": "entry.918038989",
     "event_type": "entry.202193973",
+    # Filled by Cancel Booking only (DJ1 at cancellation). Book Event leaves it
+    # blank: many bookings have no DJ yet and the tracker is never backfilled.
+    "dj": "entry.1423234896",
 }
 
 # Event Type dropdown options on the inquiry-tracker form. FileMaker's Type
@@ -965,10 +968,10 @@ def create_timed_calendar_event(booking, cal_start, cal_end, test_mode=False, ap
     else:
         invitee_email = None
 
-    app = app or CalendarApp()
+    app = app or CalendarWriter()
     try:
         app.create_event(title, cal_start, cal_end, location=location, invitee_email=invitee_email)
-    except CalendarAppError as e:
+    except CalendarWriteError as e:
         raise RuntimeError(f"Calendar event creation failed: {e}")
     return title
 
@@ -978,10 +981,10 @@ def create_allday_backup_event(date_obj, dj_name, test_mode=False, app=None):
     title = get_backup_title(dj_name)
     invitee_email = "paul@bigfundj.com" if test_mode else DJ_EMAILS.get(dj_name)
 
-    app = app or CalendarApp()
+    app = app or CalendarWriter()
     try:
         app.create_event(title, date_obj, None, allday=True, invitee_email=invitee_email)
-    except CalendarAppError as e:
+    except CalendarWriteError as e:
         raise RuntimeError(f"Backup event creation failed: {e}")
     return title
 
@@ -989,16 +992,17 @@ def create_allday_backup_event(date_obj, dj_name, test_mode=False, app=None):
 HOLD_EVENT_KEYWORDS = ("hold to dj", "ok to book")
 
 
-def delete_hold_calendar_event(date_obj, initials_bracket, fetch_day=calendar_read.fetch_day_events, app=None):
+def delete_hold_calendar_event(date_obj, initials_bracket, fetch_day=calendar_read.fetch_day_events):
     """
     Delete the hold events for a DJ on a date: 'Hold to DJ' (a RESERVED cell)
     and 'OK to Book' (the DJ's availability note). Called on the DJ's first
     booking of the day; once booked, the holds have done their job.
 
-    The day's events are read over CalDAV and the hold deleted in Calendar.app
-    by `event id` through CalendarApp (a whole-calendar `whose` scan took 30s+).
-    Returns True if a hold was deleted, False if there was none to delete or the
-    calendar could not be read. Raises CalendarAppError if Calendar.app failed:
+    The day's events are read over CalDAV and the hold deleted over CalDAV as
+    the scheduling account (calendar_read.delete_events; Calendar.app's
+    `event id` picked the wrong copy, see 2026-12-09 there). Returns True if a
+    hold was deleted, False if there was none to delete or the calendar could
+    not be read. Raises calendar_read.CalendarWriteError if the delete failed:
     the caller must tell Paul, because the hold is still on the calendar.
     """
     try:
@@ -1013,8 +1017,7 @@ def delete_hold_calendar_event(date_obj, initials_bracket, fetch_day=calendar_re
     if not uids:
         return False
 
-    app = app or CalendarApp()
-    return app.delete_events(uids) > 0
+    return calendar_read.delete_events(CALENDAR_NAME, uids) > 0
 
 
 # =============================================================================
@@ -1744,7 +1747,7 @@ class GigBookingManager:
                         deleted = delete_hold_calendar_event(
                             booking["date"], booking["dj_initials_bracket"]
                         )
-                    except CalendarAppError as e:
+                    except calendar_read.CalendarWriteError as e:
                         print(f"  ⚠️  HOLD EVENT NOT DELETED — {e}")
                         self.log(f"⚠️ HOLD EVENT NOT DELETED ({e}) — "
                                  f"delete the Hold to DJ / OK to Book event for {dj_short} by hand")

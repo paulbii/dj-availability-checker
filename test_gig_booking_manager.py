@@ -1643,31 +1643,36 @@ if __name__ == "__main__":
 
 
 class FakeCalendarApp:
-    """Stands in for calendar_app.CalendarApp; records every edit."""
+    """Stands in for calendar_read.CalendarWriter (create) and, installed with
+    `with app.installed():`, for calendar_read.delete_events; records every edit."""
 
     def __init__(self, fail=None):
         self.deleted = []
         self.created = []
         self.fail = fail
 
-    def delete_events(self, uids):
+    def __call__(self, calendar_name, uids):
         if self.fail:
-            from calendar_app import CalendarAppError
-            raise CalendarAppError(self.fail)
+            from calendar_read import CalendarWriteError
+            raise CalendarWriteError(self.fail)
         self.deleted.extend(uids)
         return len(uids)
 
+    def installed(self):
+        import calendar_read
+        return mock.patch.object(calendar_read, "delete_events", self)
+
     def create_event(self, title, start, end, location="", allday=False, invitee_email=None):
         if self.fail:
-            from calendar_app import CalendarAppError
-            raise CalendarAppError(self.fail)
+            from calendar_read import CalendarWriteError
+            raise CalendarWriteError(self.fail)
         self.created.append(dict(title=title, start=start, end=end, location=location,
                                  allday=allday, invitee_email=invitee_email))
 
 
 class TestDeleteHoldCalendarEvent(unittest.TestCase):
     """RESERVED -> BOOKED removes the 'Hold to DJ' event: found over CalDAV,
-    deleted in Calendar.app by id through CalendarApp."""
+    deleted over CalDAV by uid as the scheduling account."""
 
     DATE = datetime(2026, 9, 26)
 
@@ -1678,9 +1683,10 @@ class TestDeleteHoldCalendarEvent(unittest.TestCase):
     def test_hold_found_is_deleted_by_id(self):
         import gig_booking_manager
         app = FakeCalendarApp()
-        deleted = gig_booking_manager.delete_hold_calendar_event(
+        with app.installed():
+            deleted = gig_booking_manager.delete_hold_calendar_event(
             self.DATE, "[PB]",
-            fetch_day=self.listing_of(("u7", "[PB] Hold to DJ"), ("u1", "[PB] Chen and Lee")), app=app)
+            fetch_day=self.listing_of(("u7", "[PB] Hold to DJ"), ("u1", "[PB] Chen and Lee")))
         self.assertTrue(deleted)
         self.assertEqual(app.deleted, ["u7"])
 
@@ -1689,18 +1695,20 @@ class TestDeleteHoldCalendarEvent(unittest.TestCase):
         once he is booked it goes, like Hold to DJ (Paul, 2026-12-08)."""
         import gig_booking_manager
         app = FakeCalendarApp()
-        deleted = gig_booking_manager.delete_hold_calendar_event(
+        with app.installed():
+            deleted = gig_booking_manager.delete_hold_calendar_event(
             self.DATE, "[SB]",
             fetch_day=self.listing_of(("u3", "[SB] OK to Book"), ("u4", "[SB] Hold to DJ"),
-                                      ("u5", "[PB] OK to Book")), app=app)
+                                      ("u5", "[PB] OK to Book")))
         self.assertTrue(deleted)
         self.assertEqual(sorted(app.deleted), ["u3", "u4"])
 
-    def test_no_hold_touches_calendar_app_not_at_all(self):
+    def test_no_hold_deletes_nothing(self):
         import gig_booking_manager
         app = FakeCalendarApp()
-        deleted = gig_booking_manager.delete_hold_calendar_event(
-            self.DATE, "[PB]", fetch_day=self.listing_of(("u8", "[HK] Hold to DJ")), app=app)
+        with app.installed():
+            deleted = gig_booking_manager.delete_hold_calendar_event(
+            self.DATE, "[PB]", fetch_day=self.listing_of(("u8", "[HK] Hold to DJ")))
         self.assertFalse(deleted)
         self.assertEqual(app.deleted, [])
 
@@ -1710,24 +1718,26 @@ class TestDeleteHoldCalendarEvent(unittest.TestCase):
         app = FakeCalendarApp()
         def broken(calendar_name, day):
             raise CalendarReadError("server down")
-        deleted = gig_booking_manager.delete_hold_calendar_event(self.DATE, "[PB]", fetch_day=broken, app=app)
+        with app.installed():
+            deleted = gig_booking_manager.delete_hold_calendar_event(self.DATE, "[PB]", fetch_day=broken)
         self.assertFalse(deleted)
         self.assertEqual(app.deleted, [])
 
-    def test_calendar_app_failure_raises_instead_of_reading_as_no_hold(self):
+    def test_write_failure_raises_instead_of_reading_as_no_hold(self):
         # Before 2026-11-03 this returned False and the booking carried on with
         # the hold still on the calendar and one log line nobody reads.
         import gig_booking_manager
-        from calendar_app import CalendarAppError
-        app = FakeCalendarApp(fail="Calendar.app did not answer within 60s")
-        with self.assertRaises(CalendarAppError):
-            gig_booking_manager.delete_hold_calendar_event(
-                self.DATE, "[PB]", fetch_day=self.listing_of(("u7", "[PB] Hold to DJ")), app=app)
+        from calendar_read import CalendarWriteError
+        app = FakeCalendarApp(fail="CalDAV: 500 Internal Server Error")
+        with self.assertRaises(CalendarWriteError):
+            with app.installed():
+                gig_booking_manager.delete_hold_calendar_event(
+                self.DATE, "[PB]", fetch_day=self.listing_of(("u7", "[PB] Hold to DJ")))
 
 
 class TestCreateCalendarEvents(unittest.TestCase):
     """The two create functions build title, location and invitee and hand them
-    to CalendarApp.create_event; the AppleScript itself is calendar_app's job."""
+    to CalendarWriter.create_event; the iCalendar text itself is calendar_read's job."""
 
     def booking(self, dj="Woody"):
         initials = {"Woody": "WM", "Paul": "PB", "Unassigned": "UP"}[dj]

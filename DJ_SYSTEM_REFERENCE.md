@@ -113,7 +113,7 @@ Moves a booking that Paul has just assigned in FileMaker from TBA to the DJ in t
 2. Press the button. The AppleScript is the booking manager's with different paths: it writes `/tmp/gig_assign.json` and calls `assign_dj.py`, logging to `/tmp/bigfun-assign-dj.log`.
 3. **Validate:** DJ1 is set; the date row exists; the TBA cell holds a BOOKED; the Gigs calendar has a `[U?]` event whose title contains the client name (`[UP]`, `[UH]`, `[UW]`: U plus the booker's initial). The DJ's own cell must not hold `BACKUP` (alone or `DAD, BACKUP`): the date's backup is never rewritten to BOOKED by a script (Paul 2026-11-01); move the backup first. Both or neither: nothing is written unless both checks pass, and each failure names what it saw. A second press on a finished assignment is a no-op.
 4. **Matrix:** TBA steps down one (`BOOKED x 2` -> `BOOKED` -> blank, `AAG` kept). The DJ's cell becomes `BOOKED` whatever it held (an OK in anyone's cell is overwritten, Paul 2026-11-01), or `BOOKED x 2` if they already have one that day.
-5. **Calendar:** the bracket in the title becomes the DJ's initials, the rest of the title (Setup, planner) is untouched, and the DJ's BIG FUN address is added as an attendee, which sends the invite. The event is found and changed through Calendar.app by uid, the same AppleScript path Book Event uses, because CalDAV writes cannot carry attendees.
+5. **Calendar:** the bracket in the title becomes the DJ's initials, the rest of the title (Setup, planner) is untouched, and the DJ's BIG FUN address is added as an attendee, which sends the invite. Found over CalDAV by day, then rewritten over CalDAV as the scheduling account (`calendar_read.retitle_and_invite`, a direct PUT; the server delivers the invitation). Calendar.app is no longer used (2026-12-09).
 6. **Backup:** Book Event skips its backup dialog for an unassigned booking, so a TBA event never had one. The same dialog runs here after the assignment: candidates from the year's backup-eligible list minus the DJ just assigned, filtered by the Book Event `can_backup` rules (Woody's bold-OUT check included); a date that already has a backup is reported, not changed. A pick gets the calendar conflict check, then `BACKUP` in the Matrix (`DAD` and the other default markers replaced, anything else kept with `, BACKUP` appended), then the all-day `[XX] BACKUP DJ` / `PAID BACKUP DJ` event with the invite (`--test` sends it to Paul). Skip, Cancel, a conflict, or an unreadable calendar leaves the assignment in place with no backup; if the Matrix write succeeds and the event fails, the dialog says to create the event by hand. A dry run lists the candidates and shows no dialog.
 
 7. **Paul only:** the booking email folder on love2tap, `BIG FUN/2027/MM-DD-YY: First and First (planner)`, through Book Event's `create_email_folder`. The log and the final dialog say whether it was created, already existed, or has to be made by hand; a folder failure never undoes the assignment.
@@ -134,7 +134,7 @@ Reverses a booking: clears the matrix, deletes calendar events, optionally remov
 **Trigger:** Stream Deck button runs `dj-checker-button cancel_booking.scpt` (see Stream Deck Buttons)
 **Flags:** `--dry-run` | `--test` | `--credentials PATH`
 
-**Calendar.app may be closed.** All three buttons edit the calendar through `calendar_app.py`, which launches Calendar.app hidden and waits for it to load. Nothing to do before pressing a button.
+**Calendar.app is not used.** Since 2026-12-09 all three buttons read and write the Gigs calendar over CalDAV (`calendar_read.py`): day listings under the read account, and every write (create, retitle-and-invite, delete) as the scheduling account, Keychain `bigfun-caldav-schedule`, which is the organizer of every Gigs event. The server does the scheduling: an attendee on a create or retitle is delivered as an invitation (SCHEDULE-STATUS 1.2; Henry received and accepted a test invite that day), and a delete cancels it. Calendar.app was dropped because its `event id "<uid>"` lookup ignored the `tell calendar "Gigs"` scope and returned the DJ's attendee copy when that DJ's account is on the Mac (Paul's and Henry's are), so a delete went out as a DECLINE from the DJ (1/23/27 Oceano). The earlier "CalDAV cannot invite" finding judged by email; this server sends no invitation email for either path, the calendar copy is the signal. Nothing to do before pressing a button.
 
 ### 5-Step Process
 
@@ -142,7 +142,7 @@ Reverses a booking: clears the matrix, deletes calendar events, optionally remov
 2. Connect to availability matrix
 3. Validate DJ is marked BOOKED, RESERVED, or WEDFAIRE on that date
 4. Update matrix: restore DJ's default cell value, optionally remove backup DJ
-5. Clean up calendar: delete booking event and optionally backup event, open Google Form with Canceled status
+5. Clean up calendar: delete booking event and optionally backup event, open Google Form with Canceled status and DJ1 in the "DJ (cancellations only)" field (added 2026-12-09). **Deletes go over CalDAV as the scheduling account** (`calendar_read.delete_events`, Keychain `bigfun-caldav-schedule`), so the server removes the organizer's event and marks each DJ's attendee copy CANCELLED. Calendar.app deletes were retired 2026-12-09: its `event id "<uid>"` ignores the `tell calendar "Gigs"` scope and returned the DJ's attendee copy (Paul's and Henry's accounts are on this Mac), and deleting that went out as a DECLINE while the Gigs event stayed (1/23/27 Oceano). Only exact title matches are deleted; other same-initials events are reported, never deleted.
 
 ### Default Cell Values
 
@@ -160,6 +160,8 @@ When clearing a BOOKED cell, the script restores the DJ's default value based on
 For cancellations, set the Inquiry Date and Decision Date to the same value (today). This mirrors the convention used when a date is full at initial contact — no decision period to track. The distinction is clear from the Resolution field: Full vs. Canceled.
 
 A cancellation is therefore two rows on the same (Event Date, Venue) key: the original Booked row and a later Canceled row. Readers pair them with `dj_core.net_tracker_rows()`: each Canceled row timestamped after the earliest Booked row cancels one Booked row (newest Booked rows kept, so a re-booking after a cancel still stands); when every booking is cancelled the newest Canceled row stands. `get_venue_inquiries_for_date()` and the 2027 assignment script (`~/EA/projects/dj-capacity-2027/assign_2027.py`) read the tracker through it; the dashboard's `dedupe_inquiries()` applies the same rule in pandas. Added 2026-11-03.
+
+**DJ (cancellations only)** (form field added 2026-12-09): Cancel Booking pre-fills it with DJ1 (`dj_short_name`, so `Unassigned` for a TBA booking). Book Event leaves it blank on purpose: many events are booked before a DJ is assigned and nobody backfills the tracker. The field exists so that a date where one DJ ends up alone still shows who else had been booked and cancelled (1/23/27: Henry's prom stayed, Paul's Oceano wedding cancelled). Any DJ-distribution report should footnote Canceled rows that carry a DJ.
 
 ---
 
@@ -383,8 +385,7 @@ The Book Event, Cancel Booking and Assign DJ AppleScripts accept `--dry-run` and
 | **cancel_booking.py** | Booking cancellation (reverse of booking manager) |
 | cancel_booking.scpt | AppleScript trigger for cancellation |
 | calendar_read.py | CalDAV reads: day listings as (uid, title) |
-| **calendar_app.py** | Calendar.app writes for the buttons: launch guard, delete / retitle / create by `event id` |
-| test_calendar_app.py | Tests for calendar_app |
+| ~~calendar_app.py~~ | Removed 2026-12-09; `calendar_read.py` now holds the CalDAV writes (`create_event`, `retitle_and_invite`, `delete_events`, `CalendarWriter`) as well as the reads |
 | **assign_dj.py** | Move a TBA booking to the DJ Paul set in FileMaker (matrix + calendar) |
 | **gallery_intake.py** | File a photographer's gallery download on The Crate: identify the wedding (EXIF + Gig DB), rename, write the text file, move; `gallery_intake.scpt` for Stream Deck, `run`/`annotate` for the sneak-peeks skill |
 | assign_dj.scpt / assign_dj.applescript | AppleScript trigger for Assign DJ, and its source |

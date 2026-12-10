@@ -48,7 +48,6 @@ import re
 import sys
 
 import calendar_read
-from calendar_app import CalendarApp
 from dj_core import COLUMN_MAPS, DJ_EMAILS
 from gig_booking_manager import (
     CALENDAR_NAME,
@@ -156,11 +155,11 @@ def find_assigned_event(listing, bracket, client_display):
 
 
 # =============================================================================
-# CALENDAR: read over CalDAV, edit in Calendar.app by `event id` through
-# calendar_app.CalendarApp (the only path that carries attendees; it also
-# launches Calendar.app when closed). A `whose` clause walks the whole Gigs
-# calendar: 30s for a day listing, and `first event whose uid is` ran 1m54s and
-# then failed on a valid uid (measured 2026-11-02).
+# CALENDAR: read and write over CalDAV (calendar_read). The retitle-and-invite
+# goes out as the scheduling account and the server delivers the DJ's
+# invitation (2026-12-09). Calendar.app is out: its `event id` lookup ignored
+# the calendar scope and could edit a DJ's attendee copy instead of the Gigs
+# event, and a `whose` clause walked the whole Gigs calendar (30s to 2 min).
 # =============================================================================
 
 
@@ -271,7 +270,7 @@ def assign(booking, sheets, app=None, fetch_day=calendar_read.fetch_day_events,
     log(f"Matrix: TBA -> '{new_tba}', {dj} -> '{new_cell}'")
 
     # ---- Phase 3: calendar --------------------------------------------------
-    app = app or CalendarApp()
+    app = app or calendar_read.CalendarWriter()
     try:
         app.retitle_and_invite(uid, new_title, invitee)
     except Exception as e:

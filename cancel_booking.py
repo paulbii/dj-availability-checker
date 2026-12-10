@@ -35,7 +35,6 @@ from dj_core import (
 )
 
 import calendar_read
-from calendar_app import CalendarApp, CalendarAppError
 from gig_booking_manager import (
     CALENDAR_NAME,
     BOOKING_LOG_FORM_URL,
@@ -58,23 +57,25 @@ from gig_booking_manager import (
 # ── Calendar deletion ────────────────────────────────────────────────────────
 #
 # The day's events are read over CalDAV (under a second) and the matching ones
-# deleted in Calendar.app by `event id` through calendar_app.CalendarApp, which
-# also launches Calendar.app when it is closed and waits for it to load. The
-# earlier whose-clause scan walked the entire Gigs calendar: 30s was not
-# enough, and on 2026-07-29 the delete timed out and was misreported as "no
-# events found." On 2026-11-03 a bare `event id` lookup raced a cold launch.
+# deleted over CalDAV as the scheduling account, the organizer, so the server
+# removes the event and marks each DJ's attendee copy CANCELLED. Deleting in
+# Calendar.app by `event id` (2026-11-03 to 2026-12-09) resolved the uid to
+# whichever copy Calendar.app found first, which with Paul's and Henry's
+# accounts on this Mac was the attendee copy, and that delete went out as a
+# DECLINE while the Gigs event stayed (1/23/27 Oceano). The earlier
+# whose-clause scan walked the entire Gigs calendar: 30s was not enough, and
+# on 2026-07-29 the delete timed out and was misreported as "no events found."
 
 
-def _delete(uids, app):
+def _delete(uids):
     """
     Delete the uids and speak the result protocol:
         ("deleted", n) | ("error", msg)
-    A Calendar.app failure is ALWAYS ("error", ...) — never "not_found".
+    A write failure is ALWAYS ("error", ...) — never "not_found".
     """
-    app = app or CalendarApp()
     try:
-        return ("deleted", app.delete_events(uids))
-    except CalendarAppError as e:
+        return ("deleted", calendar_read.delete_events(CALENDAR_NAME, uids))
+    except calendar_read.CalendarWriteError as e:
         return ("error", str(e))
 
 
@@ -100,7 +101,7 @@ def acceptable_event_titles(booking):
 
 
 def delete_booking_calendar_event(date_obj, initials_bracket, expected_titles,
-                                  fetch_day=calendar_read.fetch_day_events, app=None):
+                                  fetch_day=calendar_read.fetch_day_events):
     """
     Delete the booking calendar event for a DJ on a given date.
 
@@ -132,13 +133,13 @@ def delete_booking_calendar_event(date_obj, initials_bracket, expected_titles,
             others.append(title)
 
     if exact:
-        return _delete(exact, app)
+        return _delete(exact)
     if others:
         return ("ambiguous", others)
     return ("not_found", 0)
 
 
-def delete_backup_calendar_event(date_obj, backup_dj, fetch_day=calendar_read.fetch_day_events, app=None):
+def delete_backup_calendar_event(date_obj, backup_dj, fetch_day=calendar_read.fetch_day_events):
     """
     Delete the backup DJ's all-day calendar event on a given date.
 
@@ -155,7 +156,7 @@ def delete_backup_calendar_event(date_obj, backup_dj, fetch_day=calendar_read.fe
             if "backup dj" in title.lower() and backup_initials in title.lower()]
     if not uids:
         return ("not_found", 0)
-    return _delete(uids, app)
+    return _delete(uids)
 
 
 # ── Backup DJ detection ──────────────────────────────────────────────────────
@@ -210,6 +211,7 @@ def open_cancel_form(booking):
     decision_date = datetime.now().strftime("%-m-%-d-%y")
     venue = booking["venue_name"]
     event_type = normalize_event_type(booking.get("event_type", ""))
+    dj = booking.get("dj_short_name", "")
 
     params = (
         f"?usp=pp_url"
@@ -218,6 +220,7 @@ def open_cancel_form(booking):
         f"&{FORM_FIELDS['venue']}={quote(venue)}"
         f"&{FORM_FIELDS['status']}={quote('Canceled')}"
         f"&{FORM_FIELDS['event_type']}={quote(event_type)}"
+        f"&{FORM_FIELDS['dj']}={quote(dj)}"
     )
     url = BOOKING_LOG_FORM_URL + params
     webbrowser.open(url)
@@ -488,7 +491,6 @@ class BookingCanceller:
         expected_titles = acceptable_event_titles(booking)
         expected_title = expected_titles[0]
         calendar_failed = False
-        app = None if self.dry_run else CalendarApp()
 
         if self.dry_run:
             shown = " or ".join(f'"{t}"' for t in expected_titles)
@@ -498,7 +500,7 @@ class BookingCanceller:
                 print(f"  [DRY RUN] Would consider deleting backup event for {backup_dj}")
         else:
             status, payload = delete_booking_calendar_event(
-                date_obj, initials_bracket, expected_titles, app=app)
+                date_obj, initials_bracket, expected_titles)
 
             if status == "deleted":
                 print(f"  ✓ Deleted {payload} calendar event(s): \"{expected_title}\"")
@@ -534,7 +536,7 @@ class BookingCanceller:
                 )
 
             if remove_backup and backup_dj:
-                b_status, b_payload = delete_backup_calendar_event(date_obj, backup_dj, app=app)
+                b_status, b_payload = delete_backup_calendar_event(date_obj, backup_dj)
                 if b_status == "deleted":
                     print(f"  ✓ Deleted backup event for {backup_dj}")
                     self.log(f"Calendar: deleted backup event for {backup_dj}")
