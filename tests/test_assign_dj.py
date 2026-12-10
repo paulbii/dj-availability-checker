@@ -16,7 +16,7 @@ import gig_booking_manager
 from gig_booking_manager import MockSheetsClient
 
 
-def booking(dj="Henry", client="Cienna and Joseph", planner=False, date="2027-01-23"):
+def booking(dj="Henry", client="Cienna and Joseph", planner=False, date="2027-01-23", event_type="Wedding"):
     """A parsed booking as parse_booking_data would return it, after Paul set DJ1."""
     d = datetime.strptime(date, "%Y-%m-%d")
     initials = {"Henry": "HK", "Paul": "PB", "Woody": "WM", "Stefano": "SB", "Stephanie": "SM"}[dj]
@@ -43,7 +43,7 @@ def booking(dj="Henry", client="Cienna and Joseph", planner=False, date="2027-01
         "is_unassigned": dj == "Unassigned",
         "email1": "",
         "email2": "",
-        "event_type": "Wedding",
+        "event_type": event_type,
     }
 
 
@@ -179,15 +179,17 @@ class TestAssignFlow(unittest.TestCase):
         self.osa = FakeApp([("u1", "[UP] Cienna and Joseph"), ("u9", "[WM] BACKUP DJ")])
         self.log = []
 
-    def run_assign(self, b, dry_run=False, test_mode=False):
+    def run_assign(self, b, dry_run=False, test_mode=False, **kw):
         # Phase 4 is covered in TestBackupPhase; here it is stubbed so no test
-        # ever reaches the real dialog or calendar.
+        # ever reaches the real dialog or calendar. Extra keywords go straight to
+        # assign(); the log lines are on self.log.
+        kw.setdefault("make_music_link", lambda *a, **k: "Music: stub")
         return assign_dj.assign(b, self.sheets, app=self.osa, fetch_day=self.osa.fetch_day,
                                 dry_run=dry_run, test_mode=test_mode, log=self.log.append,
                                 choose_backup=FakeChooser(None),
                                 conflicts=lambda d, br: [],
                                 make_backup_event=lambda d, dj, test_mode=False: "stub",
-                                make_email_folder=lambda b, dry_run=False: None)
+                                make_email_folder=lambda b, dry_run=False: None, **kw)
 
     def test_moves_booking_from_tba_to_dj(self):
         ok = self.run_assign(booking("Henry"))
@@ -289,6 +291,30 @@ class TestAssignFlow(unittest.TestCase):
         self.sheets.find_date_row = lambda d, y: None
         self.assertFalse(self.run_assign(booking("Henry")))
         self.assertEqual(self.sheets.writes, [])
+
+    def test_assign_reruns_the_music_link_with_the_page(self):
+        calls = []
+        def fake_music(path, dry_run=False, test_mode=False):
+            calls.append((path, dry_run, test_mode))
+            return "Music: couple link copied to clipboard"
+        ok = self.run_assign(booking(), fm_html_path="/tmp/page.html", make_music_link=fake_music)
+        self.assertTrue(ok)
+        self.assertEqual(calls, [("/tmp/page.html", False, False)])
+        self.assertTrue(any("Music:" in line for line in self.log))
+
+    def test_assign_without_the_page_skips_music_and_says_so(self):
+        calls = []
+        ok = self.run_assign(booking(), fm_html_path=None, make_music_link=lambda *a, **k: calls.append(a))
+        self.assertTrue(ok)
+        self.assertEqual(calls, [])
+        self.assertTrue(any("Music" in line and "by hand" in line for line in self.log))
+
+    def test_assign_skips_music_for_a_non_wedding(self):
+        calls = []
+        ok = self.run_assign(booking(event_type="Corporate"), fm_html_path="/tmp/page.html",
+                             make_music_link=lambda *a, **k: calls.append(a))
+        self.assertTrue(ok)
+        self.assertEqual(calls, [])
 
 
 class TestBackupCellValue(unittest.TestCase):

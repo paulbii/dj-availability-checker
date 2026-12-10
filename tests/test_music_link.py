@@ -40,7 +40,10 @@ class TestWantsMusicLink(unittest.TestCase):
         self.assertTrue(wants_music_link(booking(event_type="")))
 
     def test_other_dj(self):
-        self.assertFalse(wants_music_link(booking(dj="Henry")))
+        self.assertTrue(wants_music_link(booking(dj="Henry")))
+
+    def test_unassigned_wedding(self):
+        self.assertTrue(wants_music_link(booking(dj="Unassigned")))
 
     def test_not_a_wedding(self):
         self.assertFalse(wants_music_link(booking(event_type="Corporate")))

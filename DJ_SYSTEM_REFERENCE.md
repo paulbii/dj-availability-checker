@@ -71,7 +71,8 @@ Automates availability matrix and calendar updates when a new booking is confirm
 
 1. AppleScript extracts booking data from FileMaker page open in Safari via JavaScript, writes JSON to `/tmp/gig_booking.json`.
 2. Python script runs in three phases: **Validate** (check matrix cell + calendar conflicts) → **Update Matrix** (write BOOKED, optionally assign backup via AppleScript dialog) → **Create Calendar Events** (primary + backup).
-3. Opens Google Form pre-filled with booking metadata (event date, venue, decision date = today, status = Booked).
+3. **Music link:** the AppleScript also saves the whole FileMaker page to `/tmp/gig_booking_fm.html`, and Book Event runs dj-prep `music --fm-html` on it to make the couple's music picker link for every wedding (event type Wedding or blank), TBA included (2026-12-09). The folder is `CLIENTS/couples/` unless DJ1 is Paul. The couple link goes on the clipboard for the confirmation email; a music failure never undoes the booking and only means pressing the DJ Prep Music link button by hand.
+4. Opens Google Form pre-filled with booking metadata (event date, venue, decision date = today, status = Booked).
 
 ### Input Format (FileMaker JSON)
 
@@ -117,6 +118,8 @@ Moves a booking that Paul has just assigned in FileMaker from TBA to the DJ in t
 6. **Backup:** Book Event skips its backup dialog for an unassigned booking, so a TBA event never had one. The same dialog runs here after the assignment: candidates from the year's backup-eligible list minus the DJ just assigned, filtered by the Book Event `can_backup` rules (Woody's bold-OUT check included); a date that already has a backup is reported, not changed. A pick gets the calendar conflict check, then `BACKUP` in the Matrix (`DAD` and the other default markers replaced, anything else kept with `, BACKUP` appended), then the all-day `[XX] BACKUP DJ` / `PAID BACKUP DJ` event with the invite (`--test` sends it to Paul). Skip, Cancel, a conflict, or an unreadable calendar leaves the assignment in place with no backup; if the Matrix write succeeds and the event fails, the dialog says to create the event by hand. A dry run lists the candidates and shows no dialog.
 
 7. **Paul only:** the booking email folder on love2tap, `BIG FUN/2027/MM-DD-YY: First and First (planner)`, through Book Event's `create_email_folder`. The log and the final dialog say whether it was created, already existed, or has to be made by hand; a folder failure never undoes the assignment.
+
+8. **Music link label:** for every wedding, re-runs dj-prep `music` on the page the AppleScript saved (`/tmp/gig_assign_fm.html`, passed as `--fm-html`), which records the DJ and moves the couple's local folder from `active/tba/` to `active/<dj>/`; the link the couple already has does not change. Without the page HTML the log says to press Music link by hand. Not reached in a dry run.
 
 Not done here: the couple's reply and the DJ handoff email. A joint unassigned bracket (`[UP/SB]`) is refused, not guessed.
 

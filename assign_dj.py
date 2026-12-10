@@ -32,6 +32,10 @@ a dated line added to the notes, record saved. Then this button:
   Phase 5 (Paul only): the booking email folder on love2tap, BIG FUN/<year>/
                        <MM-DD-YY: names>, through Book Event's function. The
                        log says whether it was really created.
+  Phase 6 (Music):     every wedding: re-run dj-prep `music` on the saved page
+                       (--fm-html) so the couple's picker, made at Book Event
+                       while TBA, records the DJ label. The link itself does
+                       not change. No page HTML = press Music link by hand.
 
 No Google Form, no nurture emails: the two emails (couple reply, DJ handoff)
 stay by hand.
@@ -62,10 +66,12 @@ from gig_booking_manager import (
     create_allday_backup_event,
     create_email_folder,
     increment_booked,
+    make_music_link,
     parse_booking_data,
     show_backup_dialog,
     show_notification,
     show_warning_dialog,
+    wants_music_link,
 )
 
 TEST_INVITEE = "paul@bigfundj.com"
@@ -172,7 +178,8 @@ def assign(booking, sheets, app=None, fetch_day=calendar_read.fetch_day_events,
            log=print, warn=None, notify=None,
            choose_backup=show_backup_dialog, conflicts=check_calendar_conflicts,
            make_backup_event=create_allday_backup_event,
-           make_email_folder=create_email_folder):
+           make_email_folder=create_email_folder,
+           fm_html_path=None, make_music_link=make_music_link):
     """
     Returns True when the booking is now on the DJ in both systems (or already
     was), False when it halted with a message. Raises on unexpected errors.
@@ -317,8 +324,21 @@ def assign(booking, sheets, app=None, fetch_day=calendar_read.fetch_day_events,
             log("Email folder: not created, make it by hand")
             folder_line = "\nemail folder NOT created"
 
+    # ---- Phase 6: music link label ------------------------------------------
+    # The couple's picker already exists from Book Event (made while TBA). The same
+    # dj-prep run reads DJ1 from the page, records the DJ label and moves the local
+    # folder from active/tba/ to active/<dj>/. The address does not change.
+    # Not reached in a dry run: assign() returns at its dry-run exit before Phase 5.
+    music_line = ""
+    if wants_music_link(booking):
+        if fm_html_path:
+            music_line = "\n" + make_music_link(fm_html_path, dry_run=dry_run, test_mode=test_mode)
+        else:
+            music_line = "\nMusic: no page HTML; press Music link by hand to update the DJ label"
+        log(music_line.strip())
+
     if notify:
-        notify("DJ assigned", f"{new_title}\nMatrix TBA -> {dj}, invite sent to {invitee}\n{backup_line}{folder_line}")
+        notify("DJ assigned", f"{new_title}\nMatrix TBA -> {dj}, invite sent to {invitee}\n{backup_line}{folder_line}{music_line}")
     return True
 
 
@@ -328,6 +348,8 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="Validate only, write nothing")
     parser.add_argument("--test", action="store_true", help="Real writes, but the calendar invite goes to paul@")
     parser.add_argument("--credentials", default=DEFAULT_CREDENTIALS_PATH)
+    parser.add_argument("--fm-html", default=None,
+                        help="Saved FileMaker page HTML; passed to dj-prep to update the music link's DJ label")
     args = parser.parse_args()
 
     if not os.path.exists(args.json_path):
@@ -348,7 +370,8 @@ def main():
     try:
         assign(booking, sheets, dry_run=args.dry_run, test_mode=args.test, log=log,
                warn=None if args.dry_run else show_warning_dialog,
-               notify=None if args.dry_run else show_notification)
+               notify=None if args.dry_run else show_notification,
+               fm_html_path=args.fm_html)
         sys.exit(0)
     except Exception as e:
         log(f"ERROR: {e}")

@@ -1244,7 +1244,7 @@ def open_booking_log_form(booking):
 
 
 # =============================================================================
-# MUSIC LINK (Paul's weddings)
+# MUSIC LINK (every wedding)
 # =============================================================================
 
 # dj-prep's launcher: logs to ~/Library/Logs/dj-prep/music.log and shows its own
@@ -1253,9 +1253,11 @@ DJ_PREP_RUNNER = "/Users/paulburchfield/Documents/projects/dj-prep/bin/dj-prep-r
 
 
 def wants_music_link(booking):
-    """Same gate as the nurture emails: Paul's couples, weddings (or blank type)."""
+    """Every wedding (or blank type), whoever the DJ is, TBA included: the couple can start
+    picking before a DJ is assigned (2026-12-09). dj-prep puts a TBA couple under
+    CLIENTS/couples/ and Assign DJ updates the label later. Nurture emails keep their own gate."""
     event_type = booking.get("event_type", "").strip().lower()
-    return booking["dj_short_name"] == "Paul" and event_type in ("", "wedding")
+    return event_type in ("", "wedding")
 
 
 def make_music_link(fm_html_path, dry_run=False, test_mode=False, run=subprocess.run):
@@ -1948,7 +1950,7 @@ class GigBookingManager:
             print()
 
         # -----------------------------------------------------------------
-        # Phase 4b: Music link (Paul's weddings) — last write step, so a
+        # Phase 4b: Music link (every wedding) — last write step, so a
         # failure here never leaves the Matrix or calendar half-done.
         # -----------------------------------------------------------------
         if wants_music_link(booking):
