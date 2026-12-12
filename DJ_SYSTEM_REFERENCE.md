@@ -212,6 +212,13 @@ Read-only triage of open inquiries. Reads every thread in the IMAP folder `BIG F
 
 Subject parsing: primary format `(DOW MM-DD-YY Venue) ...` yields date + venue; a loose-date fallback (e.g. `8/7/2026`) catches corporate subjects with no venue; subjects with no parseable date are listed separately for manual check. Each resolved date reports spots open / FULL, DJs free to book, DJs free for backup, and booked/TBA/AAG counts. Dates not seeded in the matrix (matrix is seeded Fri-Mon, other dates added as needed) are flagged "not seeded in matrix." Loads each year's tab in a single API call. Uses the Keychain IMAP app password (`bigfun-imap` / `paul`, IMAP-only access, read-only here) and `your-credentials.json`.
 
+### Inquiry Mail Count (couples who asked, for the dashboard)
+
+**File:** `inquiry_mail_count.py` (tests: `tests/test_inquiry_mail_count.py`)
+**Launch:** launchd daily 5:30 AM (`com.bigfundj.inquiry-mail-count.plist`); by hand `python inquiry_mail_count.py [--dry-run]`
+
+Counts the couples who asked from Paul's filed sales mail, because the Inquiry Tracker only gets a row when a couple decides. Read-only IMAP (readonly SELECT, BODY.PEEK) over Sales/Potential, Booked, Full, Nope, Cold, Canceled and the per-event folders (`BIG FUN/<year>/*`, `xCompleted/<year>/*`, `xCanceled/*`); not Waiting for Response, Action Required, QuickNote, Handoff or the Inbox (Paul, 2026-12-12). Messages are grouped into couples (Message-ID chain, the couple's address, one event folder = one couple; two event dates never join; addresses seen on 2+ event dates are planners, venues or staff and link nothing). Event date: folder name, else the `(DAY MM-DD-YY Venue)` subject, else Paul's reply text, else the couple's own words. Asked date: the earliest header or quoted "On <date> ... wrote:" date (Paul keeps whole threads in one message). Wedding vs other by wording; AAG handoffs left out. Writes one row per couple, no names or addresses, to the `Inquiries (mail)` tab of Booking Snapshots (`event_date, asked_date, kind, status, venue, date_source, key`, then `Last run` in the header row); the dashboard counts it and falls back to the tracker when the tab is more than 3 days old. Parsed mail is cached in `~/.local/share/dj-availability-checker/inquiry-mail-cache.json` (by folder, UIDVALIDITY, UID), so only new mail is downloaded after the first run (~11 minutes). Log `~/Library/Logs/bigfun/inquiry-mail-count.log`; two failed runs in a row push one Reminder. Checked against the tracker 2026-12-12: `~/EA/projects/dashboard-2027/PLAN.md`.
+
 ---
 
 ## 7. Core Module (dj_core.py)
@@ -398,5 +405,7 @@ The Book Event, Cancel Booking and Assign DJ AppleScripts accept `--dry-run` and
 | confirmation_forwarder.py | Email forward drafts via MailMaven |
 | **potential_availability.py** | Triage availability for open inquiries (Sales/Potential folder) |
 | potential_availability.scpt | AppleScript trigger for potential availability triage |
+| **inquiry_mail_count.py** | Daily count of couples who asked, from the filed sales mail, for the dashboard |
+| com.bigfundj.inquiry-mail-count.plist | launchd job: inquiry_mail_count.py daily at 5:30 AM |
 | your-credentials.json | Google service account credentials (gitignored) |
 | sample_bookings/ | Test JSON files for dry-run testing |

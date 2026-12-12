@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""
+Tests for inquiry_mail_count: Paul's filed sales mail becomes one row per
+couple who asked (event date, asked date, wedding or not, still deciding).
+
+Only the pure pieces are pinned here, on small made-up messages: reading the
+quoted history, the event date, the asked date, grouping messages into couples,
+wedding vs other, and the rows the sheet gets. No IMAP and no Sheets.
+"""
+
+import unittest
+from datetime import date
+
+import inquiry_mail_count as imc
+
+
+def msg(folder, subject, sent, frm="couple@gmail.com", to="info@bigfundj.com",
+        body="", mid=None, irt="", refs=()):
+    """A message as the fetch step hands it over."""
+    return imc.parse_message(folder=folder, uid=str(abs(hash((folder, subject, sent, frm)))),
+                             subject=subject, sent=sent, frm=[frm], to=[to],
+                             mid=mid or f"<{abs(hash((subject, sent, frm)))}@x>",
+                             irt=irt, refs=list(refs), body=body)
+
+
+class Segments(unittest.TestCase):
+    def test_own_text_stops_at_the_quote_and_the_original_is_the_bottom(self):
+        body = ("Thanks, we'd like to book.\n\nOn Dec 2, 2026 at 1:42 PM Info <info@bigfundj.com> wrote:\n"
+                "> Here are the details for Saturday, 05-01-27.\n>\n"
+                "> On Dec 1, 2026, Liz <liz@gmail.com> wrote:\n> We're getting married May 1, 2027 at Kohl.\n")
+        own, orig = imc.segments(body)
+        self.assertEqual(own.strip(), "Thanks, we'd like to book.")
+        self.assertIn("May 1, 2027", orig)
+        self.assertNotIn("05-01-27", orig)
+
+    def test_signature_is_cut_from_own_text(self):
+        own, orig = imc.segments("We're full that day.\n\nSincerely,\n\nPaul Burchfield\n1-800-924-4386, ext. 707\n")
+        self.assertEqual(own.strip(), "We're full that day.")
+        self.assertEqual(orig, "")
+
+    def test_outlook_header_block_starts_a_quote(self):
+        body = "Sounds good.\n\nFrom: Info <info@bigfundj.com>\nSent: Tuesday, March 3, 2026 9:00 AM\nTo: Sam\nSubject: x\n\nOld text"
+        own, orig = imc.segments(body)
+        self.assertEqual(own.strip(), "Sounds good.")
+        self.assertIn("Old text", orig)
+
+
+class QuotedDates(unittest.TestCase):
+    def test_gmail_apple_and_outlook_forms(self):
+        text = ("On Wed, Dec 2, 2026 at 1:42 PM Liz wrote:\n"
+                "On Nov 30, 2026 at 9:01:00 AM, Paul wrote:\n"
+                "On 28 Nov 2026, at 10:00, Sam wrote:\n"
+                "Sent: Friday, November 27, 2026 8:00 AM\n")
+        self.assertEqual(sorted(imc.quoted_dates(text)),
+                         [date(2026, 11, 27), date(2026, 11, 28), date(2026, 11, 30), date(2026, 12, 2)])
+
+    def test_nothing_quoted(self):
+        self.assertEqual(imc.quoted_dates("We'd love to work with you."), [])
+
+
+class EventDates(unittest.TestCase):
+    def test_subject_forms(self):
+        self.assertEqual(imc.subject_event_date("Re: (SAT 06-19-27 Saratoga) BIG FUN Disc Jockeys"), date(2027, 6, 19))
+        self.assertEqual(imc.subject_event_date("CONFIRMED: ( FRI 09-17-27 Nestldown) BIG FUN"), date(2027, 9, 17))
+        self.assertEqual(imc.subject_event_date("booked: (Sat 9-19-2026 Sacred Heart) SHS"), date(2026, 9, 19))
+        self.assertEqual(imc.subject_event_date("Re: SUNDAY (SUNDAY 09-13-26 Nestldown) BIG FUN"), date(2026, 9, 13))
+        self.assertIsNone(imc.subject_event_date("Re: DJ quote"))
+
+    def test_folder_names(self):
+        self.assertEqual(imc.folder_event_date("BIG FUN/2027/05-22-27: Catherine and Joseph (planner)"), date(2027, 5, 22))
+        self.assertEqual(imc.folder_event_date("BIG FUN/xCompleted/2026/06-05-26 [TS]: Kim and Michael"), date(2026, 6, 5))
+        self.assertIsNone(imc.folder_event_date("BIG FUN/Sales/Full"))
+
+    def test_reply_text(self):
+        self.assertEqual(imc.reply_event_date("I'm sorry to say we're fully booked for Saturday, 05-01-27."), date(2027, 5, 1))
+        self.assertIsNone(imc.reply_event_date("We're available that day."))
+
+    def test_free_text_dates_never_before_the_asked_date(self):
+        got = imc.free_text_dates("Getting married June 12 at Kohl, our engagement was 3/4/26", after=date(2026, 7, 1))
+        self.assertEqual(got[0], date(2027, 6, 12))
+        self.assertNotIn(date(2026, 3, 4), got)
+
+    def test_free_text_year_given(self):
+        self.assertEqual(imc.free_text_dates("Wedding on September 20th, 2027", after=date(2026, 5, 1))[0], date(2027, 9, 20))
+        self.assertEqual(imc.free_text_dates("our date is 10/3/27", after=date(2026, 5, 1))[0], date(2027, 10, 3))
+
+
+class Grouping(unittest.TestCase):
+    def test_two_couples_sharing_a_planner_stay_apart(self):
+        planner = "caitlin@caitlinmcdonaldevents.com"
+        msgs = [
+            msg("BIG FUN/Sales/Booked", "CONFIRMED: (SAT 05-01-27 Montalvo) BIG FUN", "2026-10-01", frm="a@gmail.com", to=planner),
+            msg("BIG FUN/Sales/Booked", "CONFIRMED: (SAT 06-05-27 Kohl) BIG FUN", "2026-10-02", frm="b@gmail.com", to=planner),
+            msg("BIG FUN/Sales/Full", "Re: (SAT 07-10-27 Fogarty) BIG FUN", "2026-10-03", frm="c@gmail.com", to=planner),
+        ]
+        rows = imc.build_rows(msgs)
+        self.assertEqual(sorted(r["event_date"] for r in rows), ["2027-05-01", "2027-06-05", "2027-07-10"])
+
+    def test_event_folder_is_one_couple(self):
+        f = "BIG FUN/2027/05-22-27: Catherine and Joseph (planner)"
+        msgs = [msg(f, "Chat between Paul and Catherine", "2026-11-30", frm="catherine@gmail.com"),
+                msg(f, "VENUE NOTES: Conservatory", "2026-12-01", frm="info@bigfundj.com", to="henry@bigfundj.com"),
+                msg(f, "Invitation: call", "2026-12-08", frm="joe@gmail.com")]
+        rows = imc.build_rows(msgs)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["event_date"], "2027-05-22")
+
+    def test_one_couple_across_potential_and_booked(self):
+        msgs = [msg("BIG FUN/Sales/Potential", "Re: (SAT 08-07-27 Mavericks House) BIG FUN", "2026-11-01", frm="info@bigfundj.com", to="jack@gmail.com", mid="<a@x>"),
+                msg("BIG FUN/Sales/Booked", "CONFIRMED: (SAT 08-07-27 Mavericks House) BIG FUN", "2026-11-12", frm="info@bigfundj.com", to="jack@gmail.com", mid="<b@x>", irt="<a@x>", refs=["<a@x>"])]
+        rows = imc.build_rows(msgs)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["status"], "decided")
+
+    def test_only_in_potential_is_open(self):
+        rows = imc.build_rows([msg("BIG FUN/Sales/Potential", "Re: (THU 04-29-27 Nestldown) BIG FUN", "2026-12-07", body="Our wedding")])
+        self.assertEqual(rows[0]["status"], "open")
+
+    def test_a_couple_who_rebooked_on_a_new_date_is_two_rows(self):
+        msgs = [msg("BIG FUN/Sales/Canceled", "CANCELED: (SAT 05-01-27 Kohl) BIG FUN", "2026-09-01", frm="info@bigfundj.com", to="sam@gmail.com"),
+                msg("BIG FUN/Sales/Booked", "CONFIRMED: (SAT 09-04-27 Kohl) BIG FUN", "2026-10-01", frm="info@bigfundj.com", to="sam@gmail.com")]
+        self.assertEqual(len(imc.build_rows(msgs)), 2)
+
+
+class AskedDate(unittest.TestCase):
+    def test_quoted_history_gives_the_first_contact(self):
+        body = "Booked!\n\nOn Nov 2, 2026 at 9:00 AM Jack <jack@gmail.com> wrote:\n> We'd love a quote for 08-07-27."
+        rows = imc.build_rows([msg("BIG FUN/Sales/Booked", "CONFIRMED: (SAT 08-07-27 Mavericks House) BIG FUN", "2026-11-12", body=body)])
+        self.assertEqual(rows[0]["asked_date"], "2026-11-02")
+
+    def test_quoted_dates_after_the_event_or_years_before_are_ignored(self):
+        body = "Hi\n\nOn Jan 5, 2019 at 9:00 AM Old <old@gmail.com> wrote:\n> old thread"
+        rows = imc.build_rows([msg("BIG FUN/Sales/Booked", "CONFIRMED: (SAT 08-07-27 Kohl) BIG FUN", "2026-11-12", body=body)])
+        self.assertEqual(rows[0]["asked_date"], "2026-11-12")
+
+
+class Kind(unittest.TestCase):
+    def test_wedding_other_unknown(self):
+        self.assertEqual(imc.classify_kind("Our wedding ceremony and reception at Kohl"), "wedding")
+        self.assertEqual(imc.classify_kind("Company holiday party for 80 employees"), "other")
+        self.assertEqual(imc.classify_kind("Is 05-01-27 open?"), "unknown")
+
+    def test_couple_named_event_folder_counts_as_wedding(self):
+        msgs = [msg("BIG FUN/2027/07-17-27: Amy and Brett", "CONFIRMED: (SAT 07-17-27 Mountain Terrace) BIG FUN", "2026-10-18",
+                    body="See you at the party!")]
+        self.assertEqual(imc.build_rows(msgs)[0]["kind"], "wedding")
+
+    def test_aag_handoffs_are_left_out(self):
+        msgs = [msg("BIG FUN/Sales/Booked", "CONFIRMED: (SAT 03-27-27 Allied Arts Guild) BIG FUN", "2026-12-08", body="your wedding")]
+        self.assertEqual(imc.build_rows(msgs), [])
+
+
+class Rows(unittest.TestCase):
+    def test_row_shape_has_no_names_or_addresses(self):
+        rows = imc.build_rows([msg("BIG FUN/Sales/Full", "Re: (SAT 06-19-27 Saratoga) BIG FUN", "2026-12-11",
+                                   frm="katherine@yahoo.com", body="Our wedding")])
+        self.assertEqual(list(rows[0]), imc.COLUMNS)
+        self.assertEqual(rows[0]["venue"], "Saratoga")
+        self.assertNotIn("katherine", " ".join(map(str, rows[0].values())))
+
+    def test_undated_couple_is_not_a_row(self):
+        self.assertEqual(imc.build_rows([msg("BIG FUN/Sales/Nope", "Re: Dj Services", "2026-02-04", body="Hello")]), [])
+
+    def test_messages_are_not_changed_and_stay_json(self):
+        import json
+        m = [msg("BIG FUN/Sales/Full", "Re: (SAT 06-19-27 Saratoga) BIG FUN", "2026-12-11", body="wedding")]
+        imc.build_rows(m)
+        json.dumps(m)
+
+    def test_key_is_stable(self):
+        m = [msg("BIG FUN/Sales/Full", "Re: (SAT 06-19-27 Saratoga) BIG FUN", "2026-12-11", body="wedding")]
+        self.assertEqual(imc.build_rows(m)[0]["key"], imc.build_rows(m)[0]["key"])
+
+
+if __name__ == "__main__":
+    unittest.main()

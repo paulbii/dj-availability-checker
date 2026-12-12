@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- Counts the couples who asked, from Paul's filed sales mail, and rewrites the
+     "Inquiries (mail)" tab of Booking Snapshots for the operations dashboard
+     (inquiry_mail_count.py in dj-availability-checker). Daily at 5:30 AM.
+     StartCalendarInterval, not StartInterval: a calendar job fires once on wake
+     when the Mac slept through the slot; an interval job skips it. The python -c
+     prelude turns on dataless-file materialization, since the repo sits under
+     Documents and iCloud evicts files there; launchd starts jobs with it off.
+     Install: cp to ~/Library/LaunchAgents/ then
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bigfundj.inquiry-mail-count.plist -->
+<dict>
+	<key>Label</key>
+	<string>com.bigfundj.inquiry-mail-count</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/paulburchfield/.local/share/dj-availability-checker/venv/bin/python</string>
+		<string>-c</string>
+		<string>import ctypes, runpy, sys; ctypes.CDLL(None).setiopolicy_np(3, 0, 2); sys.argv = sys.argv[1:]; sys.path.insert(0, "/Users/paulburchfield/Documents/projects/dj-availability-checker"); runpy.run_path(sys.argv[0], run_name="__main__")</string>
+		<string>/Users/paulburchfield/Documents/projects/dj-availability-checker/inquiry_mail_count.py</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>/Users/paulburchfield/Documents/projects/dj-availability-checker</string>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>StandardErrorPath</key>
+	<string>/Users/paulburchfield/Library/Logs/bigfun/inquiry-mail-count.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/paulburchfield/Library/Logs/bigfun/inquiry-mail-count.log</string>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>5</integer>
+		<key>Minute</key>
+		<integer>30</integer>
+	</dict>
+</dict>
+</plist>
