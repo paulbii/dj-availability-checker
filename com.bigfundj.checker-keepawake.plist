@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-<!-- Visits the Streamlit availability checker every four hours so it never sleeps
+<!-- Visits the Streamlit availability checker and the operations dashboard every four hours so it never sleeps
      (keep_awake.py in dj-availability-checker). StartCalendarInterval, not
      StartInterval: a calendar job fires once on wake when the Mac slept through
      a slot; an interval job skips it (man launchd.plist). The python -c prelude

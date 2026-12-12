@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Keep the Streamlit availability checker awake by visiting it in a headless browser.
+"""Keep the Streamlit apps awake by visiting them in a headless browser.
+
+Two apps: the availability checker and the operations dashboard (bigfun-dashboard).
 
 Streamlit Community Cloud puts an app to sleep after 12 hours without a visitor.
 A visitor means a real browser session: the page loads and the Streamlit
@@ -8,10 +10,12 @@ the old GitHub Actions cron) gets Streamlit's shell page with a 200 whether the
 app is awake or asleep, and never resets the timer. That is why none of those
 ever worked.
 
-    python keep_awake.py            one visit, one log line
-    python keep_awake.py --open     same, then open the live app in the browser
+    python keep_awake.py                  visit both apps, one log line each
+    python keep_awake.py --app dashboard  visit one app
+    python keep_awake.py --open           the checker only, then open it in the browser
+                                          (the Stream Deck button; add --app to open another)
 
-Exit 0 when the Check Date tab rendered, 1 when it did not, 2 when Playwright
+Exit 0 when every app rendered, 1 when one did not, 2 when Playwright
 is not installed in the venv (pip install playwright; playwright install chromium).
 
 Run every four hours by launchd (com.bigfundj.checker-keepawake.plist, a
@@ -27,12 +31,17 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-URL = "https://dj-availability-checker.streamlit.app"
+# name: (url, text that shows once the app has rendered, failure-count file)
+APPS = {
+    "checker": ("https://dj-availability-checker.streamlit.app", "Check Date",       # the first tab's label
+                Path.home() / ".checker-keepawake-failures"),
+    "dashboard": ("https://bigfun-dashboard.streamlit.app", "Big Fun DJ Operations",  # the page title
+                  Path.home() / ".dashboard-keepawake-failures"),
+}
+LABELS = {"checker": "Availability checker", "dashboard": "Operations dashboard"}
 WAKE_BUTTON_TEXT = "get this app back up"   # Streamlit's sleep notice: "Yes, get this app back up!"
 APP_FRAME = "iframe[title='streamlitApp']"
-RENDERED_TEXT = "Check Date"                 # the first tab's label
 RENDER_TIMEOUT_MS = 180_000                  # a wake-up takes 1 to 3 minutes
-FAIL_FILE = Path.home() / ".checker-keepawake-failures"
 ALERT_AFTER = 2
 REMINDERS = "/opt/homebrew/bin/reminders"
 
@@ -41,7 +50,7 @@ def stamp():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def visit(headless=True):
+def visit(url, rendered_text, headless=True):
     """Load the app, wake it if asleep, wait for the first tab.
 
     Returns (rendered, woke, seconds, buttons): buttons is the outer page's button
@@ -55,7 +64,7 @@ def visit(headless=True):
         browser = p.chromium.launch(headless=headless)
         page = browser.new_page()
         try:
-            page.goto(URL, wait_until="domcontentloaded", timeout=60_000)
+            page.goto(url, wait_until="domcontentloaded", timeout=60_000)
 
             wake = page.get_by_text(WAKE_BUTTON_TEXT, exact=False).first
             try:
@@ -67,7 +76,7 @@ def visit(headless=True):
 
             app = page.frame_locator(APP_FRAME)
             try:
-                app.get_by_text(RENDERED_TEXT, exact=False).first.wait_for(timeout=RENDER_TIMEOUT_MS)
+                app.get_by_text(rendered_text, exact=False).first.wait_for(timeout=RENDER_TIMEOUT_MS)
             except Exception:
                 # Record what the outer page offered, so a renamed wake button shows up in the log.
                 buttons = [b.strip() for b in page.locator("button").all_inner_texts() if b.strip()]
@@ -78,10 +87,11 @@ def visit(headless=True):
     return True, woke, time.time() - t0, []
 
 
-def alert(message):
-    note = f"{message} Fix: run keep_awake.py in dj-availability-checker; log in ~/Library/Logs/bigfun/checker-keepawake.log"
+def alert(name, message):
+    note = (f"{message} Fix: run keep_awake.py --app {name} in dj-availability-checker; "
+            "log in ~/Library/Logs/bigfun/checker-keepawake.log")
     try:
-        subprocess.run([REMINDERS, "add", "BIG FUN", "Availability checker keep-awake is failing",
+        subprocess.run([REMINDERS, "add", "BIG FUN", f"{LABELS[name]} keep-awake is failing",
                         "--priority", "high", "--notes", note],
                        check=True, capture_output=True, text=True, timeout=30)
         return True
@@ -90,43 +100,54 @@ def alert(message):
         return False
 
 
-def record_failure(message):
-    count = int(FAIL_FILE.read_text().strip() or 0) + 1 if FAIL_FILE.exists() else 1
-    FAIL_FILE.write_text(str(count))
-    if count == ALERT_AFTER and alert(message):
-        print(f"{stamp()} reminder pushed after {count} failures in a row")
+def record_failure(name, message):
+    fail_file = APPS[name][2]
+    count = int(fail_file.read_text().strip() or 0) + 1 if fail_file.exists() else 1
+    fail_file.write_text(str(count))
+    if count == ALERT_AFTER and alert(name, message):
+        print(f"{stamp()} {name}: reminder pushed after {count} failures in a row")
+
+
+def check(name, open_after, headless):
+    url, rendered_text, fail_file = APPS[name]
+    try:
+        rendered, woke, seconds, buttons = visit(url, rendered_text, headless=headless)
+    except Exception as e:  # noqa: BLE001 - one line in the log, non-zero exit
+        print(f"{stamp()} {name}: FAILED: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}")
+        record_failure(name, f"The visit crashed: {type(e).__name__}.")
+        return 1
+
+    if not rendered:
+        print(f"{stamp()} {name}: FAILED: app never rendered in {seconds:.0f}s; page buttons: {buttons or 'none'}")
+        record_failure(name, "The app never rendered within 3 minutes.")
+        return 1
+
+    fail_file.unlink(missing_ok=True)
+    print(f"{stamp()} {name}: {'woke' if woke else 'awake'}, rendered in {seconds:.0f}s{' (button, opened)' if open_after else ''}")
+    if open_after:
+        subprocess.run(["/usr/bin/open", url], check=False)
+    return 0
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--app", choices=sorted(APPS), help="visit one app (default: all; with --open: checker)")
     ap.add_argument("--open", action="store_true", help="open the live app in the browser once it has rendered")
     ap.add_argument("--show", action="store_true", help="run with a visible browser window (for a look at what it sees)")
     args = ap.parse_args(argv)
+
+    names = [args.app] if args.app else (["checker"] if args.open else list(APPS))
 
     try:
         import playwright  # noqa: F401
     except ImportError:
         print(f"{stamp()} FAILED: playwright is not installed in this venv")
-        record_failure("Playwright is not installed in the checker venv.")
+        for name in names:
+            record_failure(name, "Playwright is not installed in the checker venv.")
         return 2
 
-    try:
-        rendered, woke, seconds, buttons = visit(headless=not args.show)
-    except Exception as e:  # noqa: BLE001 - one line in the log, non-zero exit
-        print(f"{stamp()} FAILED: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}")
-        record_failure(f"The visit crashed: {type(e).__name__}.")
-        return 1
-
-    if not rendered:
-        print(f"{stamp()} FAILED: app never rendered in {seconds:.0f}s; page buttons: {buttons or 'none'}")
-        record_failure("The app never rendered within 3 minutes.")
-        return 1
-
-    FAIL_FILE.unlink(missing_ok=True)
-    print(f"{stamp()} {'woke' if woke else 'awake'}, rendered in {seconds:.0f}s{' (button, opened)' if args.open else ''}")
-    if args.open:
-        subprocess.run(["/usr/bin/open", URL], check=False)
-    return 0
+    results = [check(name, args.open, headless=not args.show) for name in names]
+    return max(results)
 
 
 if __name__ == "__main__":
