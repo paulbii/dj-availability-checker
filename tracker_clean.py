@@ -111,23 +111,29 @@ def _mark_cancellations(out, logged):
 
 
 def _mark_relogged(out, logged):
-    """One couple logged twice (a correction or an update: Cold, then Didn't Book).
+    """One couple logged twice (a correction or an update: Cold, then Didn't Book;
+    or Full, then a later answer after Paul reached back when a date opened up).
     Two outcome rows on the same date and venue are one couple when they share an
     Inquiry Date or both match the only couple who emailed about that date and
-    venue. The newest row is the couple's outcome; each older row gets
-    replaced_on, the date the next one was logged, so an as-of count still sees
-    the older row before then. Bookings, cancellations and rows with no venue are
-    left alone: two of those on one date can be two couples."""
+    venue. A later booking replaces an older row only on a shared Inquiry Date,
+    since another couple can book a date a lost couple asked about. The newest
+    row is the couple's outcome; each older row gets replaced_on, the date the
+    next one was logged, so an as-of count still sees the older row before then.
+    Bookings are never replaced; cancellations and rows with no venue are left
+    alone: two of those on one date can be two couples."""
     groups = {}
     for r in out:
-        if r["event_date"] and r["venue_key"] and r["resolution"] not in ("Booked", "Canceled"):
+        if r["event_date"] and r["venue_key"] and r["resolution"] != "Canceled":
             groups.setdefault((r["event_date"], r["venue_key"].lower()), []).append(r)
     for rows in groups.values():
         rows.sort(key=lambda r: logged[r["row"]] or datetime.min)
         for i, older in enumerate(rows):
+            if older["resolution"] == "Booked":
+                continue
             for newer in rows[i + 1:]:
                 same_inquiry = older["inquiry_date"] and older["inquiry_date"] == newer["inquiry_date"]
-                same_couple = older["mail_key"] and older["mail_key"] == newer["mail_key"]
+                same_couple = (older["mail_key"] and older["mail_key"] == newer["mail_key"]
+                               and newer["resolution"] != "Booked")
                 if same_inquiry or same_couple:
                     older["replaced_on"] = newer["logged"]
                     break
