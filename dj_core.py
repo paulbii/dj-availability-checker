@@ -1539,9 +1539,127 @@ def match_venue(text):
     return found[0] if len(found) == 1 else ("", None)
 
 
-def venue_key(name):
-    """One name per venue: the regular venue's name, else the name as written."""
-    return match_venue(name)[0] or " ".join(str(name or "").split())
+# The BIG FUN database's venue list (names and former names) is the reference for
+# every other venue. Read-only; on a machine without the database (Streamlit Cloud)
+# only the regular venues above match. Decided 2026-12-13 (EA decisions log).
+BIGFUN_DB = Path.home() / "bigfun-data" / "db" / "bigfun.db"
+_VENUE_FILLER = {"the", "at", "and", "of", "a", "winery", "resort", "spa", "hotel", "golf", "course",
+                 "gardens", "garden", "mansion"}
+_DATE_PREFIX = re.compile(r"^\s*or\s+\d\d-\d\d-\d\d\s+", re.I)
+_venue_list_cache = {}
+
+
+def load_venue_list(db_path=BIGFUN_DB):
+    """[(name, [former names])] from the database's venues table; [] if it can't be read."""
+    import sqlite3
+    try:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            rows = con.execute("select name, former_names from venues").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+    out = []
+    for name, former in rows:
+        name = " ".join(str(name or "").split())
+        if name:
+            others = [" ".join(f.split()) for f in re.split(r"[;\n]", str(former or "")) if f.strip()]
+            out.append((name, others))
+    return out
+
+
+# Shorthand in Paul's subject lines and the tracker, read in full before matching.
+_VENUE_SHORTHAND = {"sf": "san francisco", "sj": "san jose", "cc": "country club", "gc": "golf club",
+                    "ctr": "center", "comm": "community", "hs": "high school", "univ": "university"}
+
+
+def _venue_core(name):
+    words = re.sub(r"[^a-z0-9]+", " ", str(name).lower().replace("&", " and ")).split()
+    words = " ".join(_VENUE_SHORTHAND.get(w, w) for w in words).split()
+    return " ".join(w for w in words if w not in _VENUE_FILLER)
+
+
+def _venue_index(venues):
+    """core spelling -> set of current names, for a venue list."""
+    key = id(venues)
+    if key not in _venue_list_cache or _venue_list_cache[key][0] is not venues:
+        index = {}
+        for name, former in venues:
+            for spelling in [name] + list(former):
+                core = _venue_core(spelling)
+                if core:
+                    index.setdefault(core, set()).add(name)
+        _venue_list_cache[key] = (venues, index)
+    return _venue_list_cache[key][1]
+
+
+_default_venues = None
+
+
+def _reference_venues(venues):
+    global _default_venues
+    if venues is not None:
+        return venues
+    if _default_venues is None:
+        _default_venues = load_venue_list()
+    return _default_venues
+
+
+def _database_venue(name, venues):
+    """The database venue a name means, or "" when it means none or could mean two."""
+    core = _venue_core(name)
+    if not core:
+        return ""
+    index = _venue_index(venues)
+    if core in index:
+        names = index[core]
+        return next(iter(names)) if len(names) == 1 else ""
+    # One name is the other plus words on the end ("Callippe Preserve" for
+    # "Callippe Preserve Golf Club"); the shorter needs two words at least.
+    # When several fit ("Olympic Club" and "Olympic Club Lakeside Clubhouse" for
+    # "Olympic Club Lakeside"), the one sharing the most words wins.
+    words = core.split()
+    best, hits = 0, set()
+    for c, names in index.items():
+        other = c.split()
+        short = min(len(words), len(other))
+        if short >= 2 and words[:short] == other[:short]:
+            if short > best:
+                best, hits = short, set(names)
+            elif short == best:
+                hits |= names
+    if len(hits) == 1:
+        return hits.pop()
+    if hits:
+        return ""
+    # A close misspelling: one clear best match, nothing else close.
+    import difflib
+    close = difflib.get_close_matches(core, list(index), n=2, cutoff=0.9)
+    if len(core) >= 8 and close:
+        best = {n for c in close[:1] for n in index[c]}
+        runner_up = {n for c in close[1:] for n in index[c]} - best
+        if len(best) == 1 and not runner_up:
+            return best.pop()
+    return ""
+
+
+def venue_key(name, venues=None):
+    """One name per venue: a regular venue's name; else the BIG FUN database's name for
+    it (current name, former name, filler words ignored, a close misspelling); else
+    the name as written, without the "or MM-DD-YY" a second-date subject puts first.
+    `venues`: [(name, [former names])]; default the database's list."""
+    written = " ".join(_DATE_PREFIX.sub("", str(name or "")).split())
+    regular = match_venue(written)[0]
+    if regular or not written:
+        return regular
+    return _database_venue(written, _reference_venues(venues)) or written
+
+
+def venue_is_known(name, venues=None):
+    """True when the name is a regular venue or one the database's list has."""
+    written = " ".join(_DATE_PREFIX.sub("", str(name or "")).split())
+    return bool(match_venue(written)[0] or _database_venue(written, _reference_venues(venues)))
 
 
 def tracker_decision_date(row):

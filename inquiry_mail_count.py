@@ -31,7 +31,7 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 
-COLUMNS = ["event_date", "asked_date", "kind", "status", "venue", "date_source", "key"]
+COLUMNS = ["event_date", "asked_date", "kind", "status", "venue", "date_source", "key", "venue_key"]
 TAB = "Inquiries (mail)"
 BOOKING_SNAPSHOTS_SHEET_ID = "1JV5S1hbtYcXhVoeqsYVw_nhUvRoOlSBt5BYZ0ffxFkU"
 
@@ -115,6 +115,18 @@ def subject_event_date(subject):
 def subject_venue(subject):
     m = SUBJECT.search(subject or "")
     return (m[4] or "").strip() if m else ""
+
+
+def unmatched_venues(names, venues=None):
+    """Venue names neither a regular nor in the BIG FUN database, once each, for the log
+    (add them to the database and they match from the next run)."""
+    import dj_core
+    seen = {}
+    for name in names:
+        key = dj_core.venue_key(name, venues=venues)
+        if key and not dj_core.venue_is_known(name, venues=venues):
+            seen.setdefault(key.lower(), key)
+    return sorted(seen.values(), key=str.lower)
 
 
 def text_venue(text):
@@ -307,15 +319,18 @@ def _summarize(g):
                     + [m["own"] for m in g] + [newest["orig"]])
     couple_folder = any(COUPLE_FOLDER.search(f) for f in folders if folder_event_date(f))
     first_ids = sorted(m["mid"] or m["folder"] + m["uid"] for m in g[:1])
+    venue = (next((subject_venue(m["subject"]) for m in g if subject_venue(m["subject"])), "")
+             or text_venue(" ".join(m["orig"] for m in g)))
+    import dj_core
     return {
         "event_date": str(event),
         "asked_date": str(asked),
         "kind": classify_kind(text, couple_folder),
         "status": "open" if all(f.endswith("/Sales/Potential") for f in folders) else "decided",
-        "venue": next((subject_venue(m["subject"]) for m in g if subject_venue(m["subject"])), "")
-                 or text_venue(" ".join(m["orig"] for m in g)),
+        "venue": venue,
         "date_source": source,
         "key": hashlib.sha1("|".join(first_ids).encode()).hexdigest()[:12],
+        "venue_key": dj_core.venue_key(venue),
     }
 
 
@@ -510,6 +525,13 @@ def main(argv=None):
         return 1
 
     FAIL_FILE.unlink(missing_ok=True)
+    # Only the weddings the dashboard's venue table compares: last year's and this year's.
+    years = {str(sales_year(today) - 1), str(sales_year(today))}
+    missing = unmatched_venues([r["venue"] for r in rows if r["event_date"][:4] in years and r["kind"] == "wedding"]
+                               + [r["venue"] for r in clean if str(r["event_year"]) in years and r["wedding"] != "no"])
+    if missing:
+        print(f"{stamp()} {len(missing)} venues not in the BIG FUN database (add them to match): "
+              + "; ".join(missing))
     print(f"{stamp()} {len(folders)} folders, {len(messages)} messages, {len(rows)} couples, "
           f"{len(clean)} tracker rows cleaned; "
           f"{s['year']} weddings asked by today: {s['asked']} ({s['open']} still deciding), "

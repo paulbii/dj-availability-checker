@@ -194,3 +194,15 @@ class Rows(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VenueKey(unittest.TestCase):
+    def test_each_row_carries_the_shared_venue_key(self):
+        self.assertIn("venue_key", imc.COLUMNS)
+        rows = imc.build_rows([msg("BIG FUN/Sales/Booked", "CONFIRMED: (SAT 08-07-27 Kohl) BIG FUN", "2026-11-12", body="Our wedding")])
+        self.assertEqual((rows[0]["venue"], rows[0]["venue_key"]), ("Kohl", "Kohl Mansion"))
+
+    def test_unmatched_venues_lists_names_the_database_lacks_once(self):
+        venues = [("Purple Orchid", ["Purple Orchid Winery Resort and Spa"])]
+        names = ["Purple Orchid", "Grand Dynasty", "", "grand dynasty", "Kohl", "Brindaire"]
+        self.assertEqual(imc.unmatched_venues(names, venues=venues), ["Brindaire", "Grand Dynasty"])

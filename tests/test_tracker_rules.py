@@ -79,3 +79,86 @@ class Wedding(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VenueMatching(unittest.TestCase):
+    """venue_key against the BIG FUN database's venue list (names and former names),
+    so the mail and the tracker give one key per venue however it was spelled."""
+    VENUES = [
+        ("Purple Orchid", ["Purple Orchid Winery Resort and Spa"]),
+        ("Callippe Preserve Golf Course", []),
+        ("Brazilian Room", []),
+        ("Dynasty (Cupertino)", []),
+        ("Dynasty Restaurant San Jose", []),
+        ("Saratoga Foothill Club", []),
+        ("The Club at Ruby Hill", []),
+        ("San Francisco City Hall", []),
+        ("Olympic Club", []),
+        ("Olympic Club Lakeside Clubhouse", []),
+        ("Sequoyah Country Club", []),
+    ]
+
+    def key(self, name):
+        return dj_core.venue_key(name, venues=self.VENUES)
+
+    def test_regular_venues_still_win(self):
+        self.assertEqual(self.key("Casa Real at Ruby Hill"), "Casa Real")
+        self.assertEqual(self.key("Kohl"), "Kohl Mansion")
+
+    def test_a_former_name_gives_the_current_name(self):
+        self.assertEqual(self.key("Purple Orchid Winery Resort and Spa"), "Purple Orchid")
+
+    def test_filler_words_and_case_do_not_matter(self):
+        self.assertEqual(self.key("purple orchid resort & spa"), "Purple Orchid")
+        self.assertEqual(self.key("Callippe Preserve"), "Callippe Preserve Golf Course")
+        self.assertEqual(self.key("the brazilian room"), "Brazilian Room")
+
+    def test_a_close_misspelling_matches(self):
+        self.assertEqual(self.key("Callipe Preserve"), "Callippe Preserve Golf Course")
+        self.assertEqual(self.key("Saratoga Foothills Club"), "Saratoga Foothill Club")
+
+    def test_common_shorthand_is_read_in_full(self):
+        self.assertEqual(self.key("SF City Hall"), "San Francisco City Hall")
+        self.assertEqual(self.key("Sequoyah CC"), "Sequoyah Country Club")
+
+    def test_the_closest_of_two_related_venues_wins(self):
+        self.assertEqual(self.key("Olympic Club (Lakeside)"), "Olympic Club Lakeside Clubhouse")
+        self.assertEqual(self.key("Olympic Club"), "Olympic Club")
+
+    def test_two_possible_venues_keep_the_name_as_written(self):
+        self.assertEqual(self.key("Dynasty"), "Dynasty")
+
+    def test_a_name_inside_a_longer_one_is_not_a_match(self):
+        # UC Botanical Garden is not the Brazilian Room in Tilden Park
+        self.assertEqual(self.key("UC Botanical Brazilian Room"), "UC Botanical Brazilian Room")
+
+    def test_unknown_names_are_kept_and_a_date_prefix_is_dropped(self):
+        self.assertEqual(self.key("Grand Dynasty"), "Grand Dynasty")
+        self.assertEqual(self.key("or 05-24-27 Brindaire"), "Brindaire")
+        self.assertEqual(self.key(""), "")
+
+    def test_with_no_database_only_the_regulars_match(self):
+        self.assertEqual(dj_core.venue_key("Purple Orchid Winery Resort and Spa", venues=[]),
+                         "Purple Orchid Winery Resort and Spa")
+        self.assertEqual(dj_core.venue_key("Kohl", venues=[]), "Kohl Mansion")
+
+    def test_known_venue_says_whether_the_list_has_it(self):
+        self.assertTrue(dj_core.venue_is_known("Callipe Preserve", venues=self.VENUES))
+        self.assertTrue(dj_core.venue_is_known("Kohl", venues=[]))
+        self.assertFalse(dj_core.venue_is_known("Grand Dynasty", venues=self.VENUES))
+
+
+class VenueList(unittest.TestCase):
+    def test_reads_names_and_former_names_from_the_database(self):
+        import sqlite3, tempfile, os
+        path = os.path.join(tempfile.mkdtemp(), "v.db")
+        con = sqlite3.connect(path)
+        con.execute("create table venues (name text, former_names text)")
+        con.executemany("insert into venues values (?, ?)",
+                        [("Purple Orchid", "Purple Orchid Winery Resort and Spa"), ("Brazilian Room", None), ("", None)])
+        con.commit(); con.close()
+        self.assertEqual(dj_core.load_venue_list(path),
+                         [("Purple Orchid", ["Purple Orchid Winery Resort and Spa"]), ("Brazilian Room", [])])
+
+    def test_a_missing_database_is_an_empty_list(self):
+        self.assertEqual(dj_core.load_venue_list("/nonexistent/bigfun.db"), [])
