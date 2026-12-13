@@ -21,7 +21,7 @@ CLEAN_TAB = "Tracker (clean)"
 CLEAN_COLUMNS = ["row", "logged", "event_date", "event_year", "resolution", "level", "inquiry_date",
                  "decision_date", "decision_source", "capacity_status", "initial_contact", "event_type",
                  "wedding", "wedding_source", "aag", "venue", "venue_key", "venue_tier", "mail_key",
-                 "canceled_later"]
+                 "canceled_later", "replaced_on"]
 
 
 def _iso(value):
@@ -85,8 +85,10 @@ def build_clean_rows(values, mail_rows):
             "venue_tier": dj_core.match_venue(venue)[1] or "",
             "mail_key": mail["key"] if mail else "",
             "canceled_later": "",
+            "replaced_on": "",
         })
     _mark_cancellations(out, logged_at)
+    _mark_relogged(out, logged_at)
     return out
 
 
@@ -106,6 +108,29 @@ def _mark_cancellations(out, logged):
                       and logged[r["row"]] and first and logged[r["row"]] > first)
         for r in booked[:cancels]:
             r["canceled_later"] = "yes"
+
+
+def _mark_relogged(out, logged):
+    """One couple logged twice (a correction or an update: Cold, then Didn't Book).
+    Two outcome rows on the same date and venue are one couple when they share an
+    Inquiry Date or both match the only couple who emailed about that date and
+    venue. The newest row is the couple's outcome; each older row gets
+    replaced_on, the date the next one was logged, so an as-of count still sees
+    the older row before then. Bookings, cancellations and rows with no venue are
+    left alone: two of those on one date can be two couples."""
+    groups = {}
+    for r in out:
+        if r["event_date"] and r["venue_key"] and r["resolution"] not in ("Booked", "Canceled"):
+            groups.setdefault((r["event_date"], r["venue_key"].lower()), []).append(r)
+    for rows in groups.values():
+        rows.sort(key=lambda r: logged[r["row"]] or datetime.min)
+        for i, older in enumerate(rows):
+            for newer in rows[i + 1:]:
+                same_inquiry = older["inquiry_date"] and older["inquiry_date"] == newer["inquiry_date"]
+                same_couple = older["mail_key"] and older["mail_key"] == newer["mail_key"]
+                if same_inquiry or same_couple:
+                    older["replaced_on"] = newer["logged"]
+                    break
 
 
 def read_tracker(gc):

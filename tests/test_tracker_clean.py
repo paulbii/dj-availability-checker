@@ -73,6 +73,38 @@ class Clean(unittest.TestCase):
                           trow(ts="12/1/2026 9:00:00", venue="Nestldown", res="Booked")])
         self.assertEqual([r["canceled_later"] for r in out], ["yes", "", ""])
 
+    def test_one_couple_logged_twice_with_the_same_inquiry_date(self):
+        # Cold, then Didn't Book two days later: one couple, the newer row is the outcome
+        out = self.build([trow(ts="12/18/2025 9:00:00", ev="4/4/2026", venue="Nestldown", res="Cold", inq="8/23/2025"),
+                          trow(ts="12/20/2025 9:00:00", ev="4/4/2026", venue="Nestldown", res="Didn't Book",
+                               inq="8/23/2025")])
+        self.assertEqual([r["replaced_on"] for r in out], ["2025-12-20", ""])
+
+    def test_one_couple_logged_twice_matching_the_only_mail_couple(self):
+        out = self.build([trow(ts="11/23/2026 9:00:00", ev="4/10/2027", venue="Del Valle", res="Cold", inq="11/6/2026"),
+                          trow(ts="12/10/2026 9:00:00", ev="4/10/2027", venue="Del Valle", res="Didn't Book",
+                               inq="11/10/2026")],
+                         [mrow(ev="2027-04-10", venue="Del Valle", key="dv")])
+        self.assertEqual([r["replaced_on"] for r in out], ["2026-12-10", ""])
+
+    def test_different_inquiry_dates_and_no_mail_stay_two_couples(self):
+        out = self.build([trow(ts="7/7/2026 9:00:00", venue="Diablo", res="Full", inq="7/7/2026"),
+                          trow(ts="7/13/2026 9:00:00", venue="Diablo", res="Full", inq="7/13/2026")])
+        self.assertEqual([r["replaced_on"] for r in out], ["", ""])
+
+    def test_bookings_blank_venues_and_cancels_are_never_replaced(self):
+        out = self.build([trow(ts="1/3/2026 9:00:00", venue="Nestldown", res="Cold", inq="1/1/2026"),
+                          trow(ts="2/3/2026 9:00:00", venue="Nestldown", res="Booked", inq="1/1/2026"),
+                          trow(ts="1/3/2026 9:00:00", venue="", res="Full", inq="1/1/2026"),
+                          trow(ts="2/3/2026 9:00:00", venue="", res="Full", inq="1/1/2026")])
+        self.assertEqual([r["replaced_on"] for r in out], ["", "", "", ""])
+
+    def test_three_logs_of_one_couple_each_point_at_the_next(self):
+        out = self.build([trow(ts="1/1/2026 9:00:00", venue="Kohl", res="Cold", inq="12/1/2025"),
+                          trow(ts="2/1/2026 9:00:00", venue="Kohl", res="Cold", inq="12/1/2025"),
+                          trow(ts="3/1/2026 9:00:00", venue="Kohl", res="Didn't Book", inq="12/1/2025")])
+        self.assertEqual([r["replaced_on"] for r in out], ["2026-02-01", "2026-03-01", ""])
+
     def test_blank_lines_are_skipped(self):
         self.assertEqual(self.build([[""] * len(HEADER)]), [])
 
