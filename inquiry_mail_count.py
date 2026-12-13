@@ -315,8 +315,11 @@ def _summarize(g):
     asked = asked_for(event)
 
     newest = g[-1]
+    # What the event is, from the mail up to the event: after it come invoices and
+    # thank-yous, which read like business mail and made long booked threads "other".
+    before = [m for m in g if m["_sent"] <= event] or g[:1]
     text = " ".join([subjects] + [f for f in folders if folder_event_date(f)]
-                    + [m["own"] for m in g] + [newest["orig"]])
+                    + [m["own"] for m in before] + [before[-1]["orig"]])
     couple_folder = any(COUPLE_FOLDER.search(f) for f in folders if folder_event_date(f))
     first_ids = sorted(m["mid"] or m["folder"] + m["uid"] for m in g[:1])
     venue = (next((subject_venue(m["subject"]) for m in g if subject_venue(m["subject"])), "")

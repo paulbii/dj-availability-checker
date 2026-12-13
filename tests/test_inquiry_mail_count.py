@@ -206,3 +206,13 @@ class VenueKey(unittest.TestCase):
         venues = [("Purple Orchid", ["Purple Orchid Winery Resort and Spa"])]
         names = ["Purple Orchid", "Grand Dynasty", "", "grand dynasty", "Kohl", "Brindaire"]
         self.assertEqual(imc.unmatched_venues(names, venues=venues), ["Brindaire", "Grand Dynasty"])
+
+
+class KindFromMailBeforeTheEvent(unittest.TestCase):
+    def test_invoice_mail_after_the_event_does_not_make_a_wedding_other(self):
+        subject = "CONFIRMED: (SAT 03-07-26 SF City Hall) BIG FUN"
+        msgs = [msg("BIG FUN/Sales/Booked", subject, "2025-11-01", body="Our wedding ceremony and reception")]
+        msgs += [msg("BIG FUN/Sales/Booked", "Re: " + subject, f"2026-03-{d:02d}",
+                     body="Your invoice is attached. Invoice due in 30 days. Thank you from our team and company.")
+                 for d in range(10, 20)]
+        self.assertEqual(imc.build_rows(msgs)[0]["kind"], "wedding")
