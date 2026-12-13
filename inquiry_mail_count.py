@@ -117,23 +117,10 @@ def subject_venue(subject):
     return (m[4] or "").strip() if m else ""
 
 
-# Regular venues, found in the couple's own inquiry when the subject names none.
-# Links are cut first: Paul's quote email links a Hakone dancing video.
-TEXT_VENUES = [
-    ("Thomas Fogarty Winery", r"fogarty"), ("Nestldown", r"nestldown"), ("Kohl Mansion", r"\bkohl\b"),
-    ("Hakone Gardens", r"hakone"), ("Montalvo", r"montalvo"), ("Mountain Terrace", r"mountain terrace"),
-    ("CordeValle Winery", r"cordevalle|clos la ?chance"), ("Oceano Hotel", r"\boceano\b"),
-    ("Little Hills", r"little hills"), ("Domenico Winery", r"domenico"), ("Casa Real", r"casa real"),
-    ("Palm Event Center", r"palm event"),
-]
-LINK = re.compile(r"\S*https?://\S+|\S+\.(?:com|mov|html)\S*", re.I)
-
-
 def text_venue(text):
-    """The one regular venue the text names, or "" if it names none or several."""
-    text = LINK.sub(" ", text or "")
-    found = [name for name, pattern in TEXT_VENUES if re.search(pattern, text, re.I)]
-    return found[0] if len(found) == 1 else ""
+    """The one regular venue the couple's inquiry names, or "" (shared list in dj_core)."""
+    import dj_core
+    return dj_core.match_venue(text)[0]
 
 
 def folder_event_date(folder):
@@ -448,18 +435,23 @@ def save_cache(cache):
     tmp.replace(CACHE)
 
 
-def write_tab(rows, ran_at):
+def sheets_client():
     import gspread
     from google.oauth2.service_account import Credentials
     creds = Credentials.from_service_account_file(
         str(Path(__file__).with_name("your-credentials.json")),
         scopes=["https://www.googleapis.com/auth/spreadsheets"])
-    sheet = gspread.authorize(creds).open_by_key(BOOKING_SNAPSHOTS_SHEET_ID)
+    return gspread.authorize(creds)
+
+
+def write_tab(gc, rows, ran_at, tab=TAB, columns=COLUMNS):
+    import gspread
+    sheet = gc.open_by_key(BOOKING_SNAPSHOTS_SHEET_ID)
     try:
-        ws = sheet.worksheet(TAB)
+        ws = sheet.worksheet(tab)
     except gspread.WorksheetNotFound:
-        ws = sheet.add_worksheet(TAB, rows=len(rows) + 10, cols=len(COLUMNS) + 3)
-    values = [COLUMNS + ["", "Last run", ran_at]] + [[r[c] for c in COLUMNS] for r in rows]
+        ws = sheet.add_worksheet(tab, rows=len(rows) + 10, cols=len(columns) + 3)
+    values = [columns + ["", "Last run", ran_at]] + [[r[c] for c in columns] for r in rows]
     ws.clear()
     ws.update(values, "A1", value_input_option="RAW")
 
@@ -504,8 +496,13 @@ def main(argv=None):
         save_cache(fresh)   # local only, saved even on a dry run so the next run starts warm
         rows = build_rows(messages)
         s = summary(rows, today)
+        import tracker_clean
+        gc = sheets_client()
+        clean = tracker_clean.build_clean_rows(tracker_clean.read_tracker(gc), rows)
         if not args.dry_run:
-            write_tab(rows, stamp())
+            ran_at = stamp()
+            write_tab(gc, rows, ran_at)
+            write_tab(gc, clean, ran_at, tracker_clean.CLEAN_TAB, tracker_clean.CLEAN_COLUMNS)
     except Exception as e:  # noqa: BLE001 - one line in the log, non-zero exit
         print(f"{stamp()} FAILED: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}")
         if not args.dry_run:
@@ -513,7 +510,8 @@ def main(argv=None):
         return 1
 
     FAIL_FILE.unlink(missing_ok=True)
-    print(f"{stamp()} {len(folders)} folders, {len(messages)} messages, {len(rows)} couples; "
+    print(f"{stamp()} {len(folders)} folders, {len(messages)} messages, {len(rows)} couples, "
+          f"{len(clean)} tracker rows cleaned; "
           f"{s['year']} weddings asked by today: {s['asked']} ({s['open']} still deciding), "
           f"{s['year'] - 1} at this point: {s['asked_last_year']}{' (dry run, nothing written)' if args.dry_run else ''}")
     return 0

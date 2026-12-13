@@ -219,6 +219,13 @@ Subject parsing: primary format `(DOW MM-DD-YY Venue) ...` yields date + venue; 
 
 Counts the couples who asked from Paul's filed sales mail, because the Inquiry Tracker only gets a row when a couple decides. Read-only IMAP (readonly SELECT, BODY.PEEK) over Sales/Potential, Booked, Full, Nope, Cold, Canceled and the per-event folders (`BIG FUN/<year>/*`, `xCompleted/<year>/*`, `xCanceled/*`); not Waiting for Response, Action Required, QuickNote, Handoff or the Inbox (Paul, 2026-12-12). Messages are grouped into couples (Message-ID chain, the couple's address, one event folder = one couple; two event dates never join; addresses seen on 2+ event dates are planners, venues or staff and link nothing). Event date: folder name, else the `(DAY MM-DD-YY Venue)` subject, else Paul's reply text, else the couple's own words. Asked date: the earliest header or quoted "On <date> ... wrote:" date (Paul keeps whole threads in one message). Wedding vs other by wording; AAG handoffs left out. Writes one row per couple, no names or addresses, to the `Inquiries (mail)` tab of Booking Snapshots (`event_date, asked_date, kind, status, venue, date_source, key`, then `Last run` in the header row); the dashboard counts it and falls back to the tracker when the tab is more than 3 days old. Parsed mail is cached in `~/.local/share/dj-availability-checker/inquiry-mail-cache.json` (by folder, UIDVALIDITY, UID), so only new mail is downloaded after the first run (~11 minutes). Log `~/Library/Logs/bigfun/inquiry-mail-count.log`; two failed runs in a row push one Reminder. Checked against the tracker 2026-12-12: `~/EA/projects/dashboard-2027/PLAN.md`.
 
+### Tracker (clean) (one cleaned copy of the Inquiry Tracker, for every tool)
+
+**File:** `tracker_clean.py` (tests: `tests/test_tracker_clean.py`, rules `tests/test_tracker_rules.py`)
+**Launch:** written by the same 5:30 run as the mail count, right after the mail tab.
+
+Each Inquiry Tracker row becomes one row in the `Tracker (clean)` tab of Booking Snapshots, with the shared reading rules from `dj_core` applied (decided 2026-12-12, EA decisions log): `decision_date` (typed, else the day it was logged; `decision_source` says which), `wedding` (Event Type if typed, else the mail count's answer for the matching couple, else unknown; readers count unknown as a wedding), `aag` (any Allied Arts Guild row; left out of booking-rate numbers, still a turn-away or an ask), `venue_key` and `venue_tier` (`dj_core.TRACKER_VENUES`), `mail_key` (the couple in `Inquiries (mail)` with the same event date and venue), `canceled_later` (a Booked row with a later Canceled row on the same date and venue). Every row stays its own inquiry: two couples who asked about one date are two rows. Didn't Book reasons are left out (free text). Read this tab rather than re-deriving the rules. Field history and meanings: `~/EA/references/inquiry-tracker-field-guide.md`.
+
 ---
 
 ## 7. Core Module (dj_core.py)
@@ -243,6 +250,7 @@ Shared business logic imported by all other scripts. Single source of truth for 
 | `init_google_sheets_from_file()` | Auth with local credentials JSON |
 | `init_google_sheets_from_dict()` | Auth with Streamlit secrets dict |
 | `check_dj_availability()` | Core rule engine for a single DJ on a date |
+| `tracker_decision_date()`, `is_aag()`, `tracker_is_wedding()`, `match_venue()`, `venue_key()` | The shared rules for reading an Inquiry Tracker row (see Tracker (clean)) |
 | `get_date_availability_data()` | Single-date lookup (values + formatting) |
 | `get_bulk_availability_data()` | Range lookup (2 API calls for all data) |
 | `get_fully_booked_dates()` | Filter for zero-availability dates |

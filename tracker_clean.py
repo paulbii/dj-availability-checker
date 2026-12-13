@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""
+One cleaned copy of the Inquiry Tracker, for every tool.
+
+Each tracker row becomes one row in the "Tracker (clean)" tab of Booking
+Snapshots, with the shared reading rules from dj_core already applied: the
+decision date filled in, wedding or not, Allied Arts Guild or not, one name
+and tier per venue, and the matching couple in the "Inquiries (mail)" tab.
+Paul enters the tracker as before; nothing new to fill in.
+
+Rewritten each morning by inquiry_mail_count.py (launchd
+com.bigfundj.inquiry-mail-count, 5:30), right after the mail tab.
+Rules and field history: ~/EA/references/inquiry-tracker-field-guide.md
+"""
+
+from datetime import datetime
+
+import dj_core
+
+CLEAN_TAB = "Tracker (clean)"
+CLEAN_COLUMNS = ["row", "logged", "event_date", "event_year", "resolution", "level", "inquiry_date",
+                 "decision_date", "decision_source", "capacity_status", "initial_contact", "event_type",
+                 "wedding", "wedding_source", "aag", "venue", "venue_key", "venue_tier", "mail_key",
+                 "canceled_later"]
+
+
+def _iso(value):
+    value = str(value or "").strip().split(" ")[0]
+    for fmt in ("%m/%d/%Y", "%m/%d/%y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(value, fmt).date().isoformat()
+        except ValueError:
+            continue
+    return ""
+
+
+def _mail_match(event_date, key, by_date):
+    """The mail couple for this tracker row: same event date and venue; or, with no
+    venue on the row, the only couple who asked about that date."""
+    candidates = by_date.get(event_date, [])
+    if key:
+        same = [m for m in candidates if dj_core.venue_key(m["venue"]) == key]
+        return same[0] if len(same) == 1 else None
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def build_clean_rows(values, mail_rows):
+    """values: the tracker sheet as get_all_values() gives it (header first).
+    mail_rows: the mail count's rows (dicts with event_date, kind, venue, key)."""
+    header = [h.strip() for h in values[0]]
+    by_date = {}
+    for m in mail_rows:
+        by_date.setdefault(m["event_date"], []).append(m)
+    out, logged_at = [], {}
+    for n, cells in enumerate(values[1:], start=2):
+        row = dict(zip(header, cells))
+        if not any(str(v).strip() for v in row.values()):
+            continue
+        get = lambda k: str(row.get(k, "") or "").strip()
+        logged_at[n] = dj_core._parse_tracker_timestamp(get("Timestamp"))
+        event = _iso(get("Event Date"))
+        venue = get("Venue (if known)")
+        key = dj_core.venue_key(venue)
+        mail = _mail_match(event, key, by_date) if event else None
+        decided, source = dj_core.tracker_decision_date(row)
+        wedding, wsource = dj_core.tracker_is_wedding(row, mail["kind"] if mail else None)
+        out.append({
+            "row": n,
+            "logged": _iso(get("Timestamp")),
+            "event_date": event,
+            "event_year": int(event[:4]) if event else "",
+            "resolution": get("Resolution"),
+            "level": get("Level of interaction"),
+            "inquiry_date": _iso(get("Inquiry Date")),
+            "decision_date": decided.isoformat() if decided else "",
+            "decision_source": source,
+            "capacity_status": get("Capacity Status (if Full)"),
+            "initial_contact": get("Initial Contact"),
+            "event_type": get("Event Type"),
+            "wedding": wedding,
+            "wedding_source": wsource,
+            "aag": "yes" if dj_core.is_aag(row) else "no",
+            "venue": venue,
+            "venue_key": key,
+            "venue_tier": dj_core.match_venue(venue)[1] or "",
+            "mail_key": mail["key"] if mail else "",
+            "canceled_later": "",
+        })
+    _mark_cancellations(out, logged_at)
+    return out
+
+
+def _mark_cancellations(out, logged):
+    """A Booked row with a later Canceled row on the same date and venue is marked
+    canceled_later (oldest bookings first). Every other row is its own inquiry:
+    two couples who asked about one date are two rows."""
+    groups = {}
+    for r in out:
+        groups.setdefault((r["event_date"], r["venue_key"].lower()), []).append(r)
+    for rows in groups.values():
+        booked = sorted((r for r in rows if r["resolution"] == "Booked"), key=lambda r: logged[r["row"]] or datetime.min)
+        if not booked:
+            continue
+        first = logged[booked[0]["row"]]
+        cancels = sum(1 for r in rows if r["resolution"] == "Canceled"
+                      and logged[r["row"]] and first and logged[r["row"]] > first)
+        for r in booked[:cancels]:
+            r["canceled_later"] = "yes"
+
+
+def read_tracker(gc):
+    sheet = dj_core.open_spreadsheet_with_retry(gc, dj_core.INQUIRIES_SPREADSHEET_ID)
+    return sheet.worksheet(dj_core.INQUIRIES_SHEET_NAME).get_all_values()

@@ -1507,6 +1507,75 @@ def get_venue_cautions():
             if v and not v.startswith("#")]
 
 
+# ---- Reading an Inquiry Tracker row: one set of rules for every tool --------
+# Decided 2026-12-12 (EA decisions log). Field history and meanings:
+# ~/EA/references/inquiry-tracker-field-guide.md
+
+# The regular venues, their spellings, and their tier (BIG FUN database /
+# venue tier framework, 2026-12-12).
+TRACKER_VENUES = [
+    ("Allied Arts Guild", r"allied arts|cafe wisteria|\baag\b", 1),
+    ("Nestldown", r"nestldown", 1),
+    ("Thomas Fogarty Winery", r"fogarty", 1),
+    ("Kohl Mansion", r"\bkohl\b", 1),
+    ("Villa Montalvo", r"montalvo", 1),
+    ("CordeValle Winery", r"corde ?valle|clos la ?chance", 1),
+    ("Domenico Winery", r"domenico", 1),
+    ("Hakone Gardens", r"hakone", 1),
+    ("Little Hills", r"little hills", 1),
+    ("Mountain Terrace", r"mountain terrace", 1),
+    ("Oceano Hotel", r"\boceano\b", 1),
+    ("Casa Real", r"casa real", 2),
+    ("Palm Event Center", r"palm event", 2),
+]
+_VENUE_LINK = re.compile(r"\S*https?://\S+|\S+\.(?:com|mov|html)\S*", re.I)
+
+
+def match_venue(text):
+    """(name, tier) of the one regular venue the text names; ("", None) if it
+    names none or several. Links are ignored (Paul's quote email links a Hakone video)."""
+    text = _VENUE_LINK.sub(" ", str(text or ""))
+    found = [(name, tier) for name, pattern, tier in TRACKER_VENUES if re.search(pattern, text, re.I)]
+    return found[0] if len(found) == 1 else ("", None)
+
+
+def venue_key(name):
+    """One name per venue: the regular venue's name, else the name as written."""
+    return match_venue(name)[0] or " ".join(str(name or "").split())
+
+
+def tracker_decision_date(row):
+    """(date, source): the typed Decision Date, else the day the row was logged
+    (the form says "leave blank for today's date"). Source is typed / logged / ""."""
+    typed = str(row.get("Decision Date", "") or "").strip()
+    for fmt in ("%m/%d/%Y", "%m/%d/%y"):
+        try:
+            return datetime.strptime(typed, fmt).date(), "typed"
+        except ValueError:
+            continue
+    logged = _parse_tracker_timestamp(row.get("Timestamp"))
+    return (logged.date(), "logged") if logged else (None, "")
+
+
+def is_aag(row):
+    """An Allied Arts Guild row: the venue places the couple and pays us, so it is
+    left out of booking-rate and conversion numbers (still a turn-away or an ask)."""
+    initial = str(row.get("Initial Contact", "") or "").lower()
+    return (match_venue(row.get("Venue (if known)"))[0] == "Allied Arts Guild"
+            or ("venue" in initial and "handoff" in initial))
+
+
+def tracker_is_wedding(row, mail_kind=None):
+    """(yes / no / unknown, source): Event Type if typed, else the mail count's
+    answer for the matching couple, else unknown. Readers count unknown as a wedding."""
+    typed = str(row.get("Event Type", "") or "").strip()
+    if typed and typed != "Unknown":
+        return ("yes" if typed == "Wedding" else "no"), "typed"
+    if mail_kind in ("wedding", "other"):
+        return ("yes" if mail_kind == "wedding" else "no"), "mail"
+    return "unknown", ""
+
+
 def _parse_tracker_timestamp(value):
     """Inquiry Tracker form Timestamp ('11/3/2026 9:41:13') -> datetime, or None."""
     value = str(value or "").strip()
@@ -1725,12 +1794,8 @@ def get_full_inquiries_for_date(event_date_str, client, year=None):
 
             venue = str(row.get('Venue (if known)', '')).strip()
             inquiry_date_str = str(row.get('Inquiry Date', '')).strip()
-            decision_date_str = str(row.get('Decision Date', '')).strip()
-            if not decision_date_str:
-                # Form: "leave blank for today's date", so blank = day it was logged
-                logged = _parse_tracker_timestamp(row.get('Timestamp'))
-                if logged:
-                    decision_date_str = f"{logged.month}/{logged.day}/{logged.year}"
+            decided, _ = tracker_decision_date(row)
+            decision_date_str = f"{decided.month}/{decided.day}/{decided.year}" if decided else ""
 
             # Calculate inquiry age and tier
             inquiry_age_days = None
