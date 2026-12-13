@@ -167,6 +167,26 @@ class Rows(unittest.TestCase):
         imc.build_rows(m)
         json.dumps(m)
 
+    def test_venue_from_the_couples_email_when_the_subject_has_none(self):
+        body = ("We're full that day.\n\nOn Dec 1, 2026, Emily <em@gmail.com> wrote:\n"
+                "> We're getting married at Thomas Fogarty Winery on April 17, 2027.\n")
+        rows = imc.build_rows([msg("BIG FUN/Sales/Full", "Re: Inquiry into April 17 Wedding", "2026-12-02", body=body)])
+        self.assertEqual(rows[0]["venue"], "Thomas Fogarty Winery")
+        self.assertEqual(rows[0]["date_source"], "text")
+
+    def test_subject_venue_wins_over_the_email(self):
+        body = "Hi\n\nOn Dec 1, 2026, Jo <jo@gmail.com> wrote:\n> Our wedding, maybe at Nestldown.\n"
+        rows = imc.build_rows([msg("BIG FUN/Sales/Full", "Re: (SAT 06-19-27 Saratoga) BIG FUN", "2026-12-02", body=body)])
+        self.assertEqual(rows[0]["venue"], "Saratoga")
+
+    def test_no_venue_when_the_email_names_two_or_only_a_link(self):
+        two = "Hi\n\nOn Dec 1, 2026, Jo <jo@gmail.com> wrote:\n> Wedding 06-19-27 at Nestldown or Kohl Mansion.\n"
+        link = ("Hi\n\nOn Dec 1, 2026, Paul <info@bigfundj.com> wrote:\n> Wedding lights: "
+                "https://bigfundj.com/gallery/videos/hakone-dancing.mov\n")
+        for body in (two, link):
+            rows = imc.build_rows([msg("BIG FUN/Sales/Full", "Re: (SAT 06-19-27) BIG FUN", "2026-12-02", body=body)])
+            self.assertEqual(rows[0]["venue"], "")
+
     def test_key_is_stable(self):
         m = [msg("BIG FUN/Sales/Full", "Re: (SAT 06-19-27 Saratoga) BIG FUN", "2026-12-11", body="wedding")]
         self.assertEqual(imc.build_rows(m)[0]["key"], imc.build_rows(m)[0]["key"])

@@ -117,6 +117,25 @@ def subject_venue(subject):
     return (m[4] or "").strip() if m else ""
 
 
+# Regular venues, found in the couple's own inquiry when the subject names none.
+# Links are cut first: Paul's quote email links a Hakone dancing video.
+TEXT_VENUES = [
+    ("Thomas Fogarty Winery", r"fogarty"), ("Nestldown", r"nestldown"), ("Kohl Mansion", r"\bkohl\b"),
+    ("Hakone Gardens", r"hakone"), ("Montalvo", r"montalvo"), ("Mountain Terrace", r"mountain terrace"),
+    ("CordeValle Winery", r"cordevalle|clos la ?chance"), ("Oceano Hotel", r"\boceano\b"),
+    ("Little Hills", r"little hills"), ("Domenico Winery", r"domenico"), ("Casa Real", r"casa real"),
+    ("Palm Event Center", r"palm event"),
+]
+LINK = re.compile(r"\S*https?://\S+|\S+\.(?:com|mov|html)\S*", re.I)
+
+
+def text_venue(text):
+    """The one regular venue the text names, or "" if it names none or several."""
+    text = LINK.sub(" ", text or "")
+    found = [name for name, pattern in TEXT_VENUES if re.search(pattern, text, re.I)]
+    return found[0] if len(found) == 1 else ""
+
+
 def folder_event_date(folder):
     if "/Sales/" in folder:
         return None
@@ -306,7 +325,8 @@ def _summarize(g):
         "asked_date": str(asked),
         "kind": classify_kind(text, couple_folder),
         "status": "open" if all(f.endswith("/Sales/Potential") for f in folders) else "decided",
-        "venue": next((subject_venue(m["subject"]) for m in g if subject_venue(m["subject"])), ""),
+        "venue": next((subject_venue(m["subject"]) for m in g if subject_venue(m["subject"])), "")
+                 or text_venue(" ".join(m["orig"] for m in g)),
         "date_source": source,
         "key": hashlib.sha1("|".join(first_ids).encode()).hexdigest()[:12],
     }
