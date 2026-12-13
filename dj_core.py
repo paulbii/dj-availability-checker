@@ -1726,6 +1726,11 @@ def get_full_inquiries_for_date(event_date_str, client, year=None):
             venue = str(row.get('Venue (if known)', '')).strip()
             inquiry_date_str = str(row.get('Inquiry Date', '')).strip()
             decision_date_str = str(row.get('Decision Date', '')).strip()
+            if not decision_date_str:
+                # Form: "leave blank for today's date", so blank = day it was logged
+                logged = _parse_tracker_timestamp(row.get('Timestamp'))
+                if logged:
+                    decision_date_str = f"{logged.month}/{logged.day}/{logged.year}"
 
             # Calculate inquiry age and tier
             inquiry_age_days = None
