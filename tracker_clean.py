@@ -44,9 +44,11 @@ def _mail_match(event_date, key, by_date):
     return candidates[0] if len(candidates) == 1 else None
 
 
-def build_clean_rows(values, mail_rows):
+def build_clean_rows(values, mail_rows, gig_events=()):
     """values: the tracker sheet as get_all_values() gives it (header first).
-    mail_rows: the mail count's rows (dicts with event_date, kind, venue, key)."""
+    mail_rows: the mail count's rows (dicts with event_date, kind, venue, key; _emails if known).
+    gig_events: Gig DB events (gig_events.load), for a booked couple's event type."""
+    import gig_events as ge
     header = [h.strip() for h in values[0]]
     by_date = {}
     for m in mail_rows:
@@ -63,7 +65,11 @@ def build_clean_rows(values, mail_rows):
         key = dj_core.venue_key(venue)
         mail = _mail_match(event, key, by_date) if event else None
         decided, source = dj_core.tracker_decision_date(row)
-        wedding, wsource = dj_core.tracker_is_wedding(row, mail["kind"] if mail else None)
+        gig_type = ""
+        if event and get("Resolution") in ("Booked", "Canceled"):
+            gig_type = ge.event_type_for(event, emails=(mail or {}).get("_emails", ()),
+                                         venue_key=key, events=gig_events)
+        wedding, wsource = dj_core.tracker_is_wedding(row, mail["kind"] if mail else None, gig_type)
         out.append({
             "row": n,
             "logged": _iso(get("Timestamp")),
@@ -79,7 +85,7 @@ def build_clean_rows(values, mail_rows):
             "event_type": get("Event Type"),
             "wedding": wedding,
             "wedding_source": wsource,
-            "aag": "yes" if dj_core.is_aag(row) else "no",
+            "aag": "yes" if dj_core.is_aag(row, wedding) else "no",
             "venue": venue,
             "venue_key": key,
             "venue_tier": dj_core.match_venue(venue)[1] or "",

@@ -61,6 +61,11 @@ class Aag(unittest.TestCase):
         self.assertTrue(dj_core.is_aag(row(**{"Initial Contact": "Venue - handoff"})))
         self.assertFalse(dj_core.is_aag(row(**{"Venue (if known)": "Little Hills", "Initial Contact": "Venue"})))
 
+    def test_only_aag_weddings_come_from_the_venue(self):
+        # Paul 2026-12-13: AAG's non-wedding events are ordinary sales, booked and invoiced with us.
+        self.assertFalse(dj_core.is_aag(row(**{"Venue (if known)": "Allied Arts Guild"}), wedding="no"))
+        self.assertTrue(dj_core.is_aag(row(**{"Venue (if known)": "Allied Arts Guild"}), wedding="unknown"))
+
 
 class Wedding(unittest.TestCase):
     def test_typed(self):
@@ -70,6 +75,11 @@ class Wedding(unittest.TestCase):
     def test_untyped_uses_the_mail(self):
         self.assertEqual(dj_core.tracker_is_wedding(row(), "wedding"), ("yes", "mail"))
         self.assertEqual(dj_core.tracker_is_wedding(row(), "other"), ("no", "mail"))
+
+    def test_gig_db_type_comes_after_typed_and_before_the_mail(self):
+        self.assertEqual(dj_core.tracker_is_wedding(row(), "other", gig_type="Wedding"), ("yes", "gigdb"))
+        self.assertEqual(dj_core.tracker_is_wedding(row(), "wedding", gig_type="Corporate"), ("no", "gigdb"))
+        self.assertEqual(dj_core.tracker_is_wedding(row(**{"Event Type": "Birthday"}), gig_type="Wedding"), ("no", "typed"))
 
     def test_untyped_and_no_mail_answer_is_unknown(self):
         self.assertEqual(dj_core.tracker_is_wedding(row(), "unknown"), ("unknown", ""))

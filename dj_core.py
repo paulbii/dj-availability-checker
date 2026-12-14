@@ -1675,20 +1675,27 @@ def tracker_decision_date(row):
     return (logged.date(), "logged") if logged else (None, "")
 
 
-def is_aag(row):
-    """An Allied Arts Guild row: the venue places the couple and pays us, so it is
-    left out of booking-rate and conversion numbers (still a turn-away or an ask)."""
+def is_aag(row, wedding=None):
+    """An Allied Arts Guild wedding: the venue places the couple and pays us, so it is
+    left out of booking-rate and conversion numbers (still a turn-away or an ask).
+    AAG's other events are ordinary sales, booked and invoiced with us (Paul,
+    2026-12-13), so a row known not to be a wedding is never an AAG row."""
+    if wedding == "no":
+        return False
     initial = str(row.get("Initial Contact", "") or "").lower()
     return (match_venue(row.get("Venue (if known)"))[0] == "Allied Arts Guild"
             or ("venue" in initial and "handoff" in initial))
 
 
-def tracker_is_wedding(row, mail_kind=None):
-    """(yes / no / unknown, source): Event Type if typed, else the mail count's
-    answer for the matching couple, else unknown. Readers count unknown as a wedding."""
+def tracker_is_wedding(row, mail_kind=None, gig_type=""):
+    """(yes / no / unknown, source): Event Type if typed, else the Gig DB event's
+    type for a booked couple, else the mail count's answer for the matching couple,
+    else unknown. Readers count unknown as a wedding (Paul, 2026-12-13)."""
     typed = str(row.get("Event Type", "") or "").strip()
     if typed and typed != "Unknown":
         return ("yes" if typed == "Wedding" else "no"), "typed"
+    if gig_type:
+        return ("yes" if gig_type == "Wedding" else "no"), "gigdb"
     if mail_kind in ("wedding", "other"):
         return ("yes" if mail_kind == "wedding" else "no"), "mail"
     return "unknown", ""

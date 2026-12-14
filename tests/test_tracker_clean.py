@@ -25,8 +25,30 @@ def mrow(ev="2027-06-17", kind="wedding", venue="", key="k1"):
 
 
 class Clean(unittest.TestCase):
-    def build(self, rows, mail=()):
-        return tc.build_clean_rows([HEADER] + rows, list(mail))
+    def build(self, rows, mail=(), gig=()):
+        return tc.build_clean_rows([HEADER] + rows, list(mail), list(gig))
+
+    def test_booked_rows_take_the_gig_db_event_type(self):
+        gig = [{"event_date": "2027-06-17", "venue_name": "Kohl Mansion", "event_type": "Corporate",
+                "email1": "", "email2": ""}]
+        r = self.build([trow(venue="Kohl")], [mrow(venue="Kohl Mansion")], gig)[0]
+        self.assertEqual((r["wedding"], r["wedding_source"]), ("no", "gigdb"))
+        # a couple who didn't book is not the event we did that day
+        r = self.build([trow(venue="Kohl", res="Full")], [mrow(venue="Kohl Mansion")], gig)[0]
+        self.assertEqual(r["wedding_source"], "mail")
+
+    def test_booked_row_matches_the_gig_db_by_the_mail_couples_address(self):
+        gig = [{"event_date": "2027-06-17", "venue_name": "Somewhere Else", "event_type": "Wedding",
+                "email1": "liz@gmail.com", "email2": ""}]
+        mail = [dict(mrow(venue="Kohl", kind="other"), _emails=["liz@gmail.com"])]
+        r = self.build([trow(venue="Kohl")], mail, gig)[0]
+        self.assertEqual((r["wedding"], r["wedding_source"]), ("yes", "gigdb"))
+
+    def test_aag_non_wedding_is_not_an_aag_row(self):
+        r = self.build([trow(venue="Allied Arts Guild", etype="Corporate")])[0]
+        self.assertEqual(r["aag"], "no")
+        r = self.build([trow(venue="Allied Arts Guild", etype="Wedding")])[0]
+        self.assertEqual(r["aag"], "yes")
 
     def test_one_row_per_tracker_row_with_the_shared_rules(self):
         out = self.build([trow(venue="Kohl", inq="10/1/2026")], [mrow(venue="Kohl Mansion")])
@@ -49,7 +71,7 @@ class Clean(unittest.TestCase):
 
     def test_typed_event_type_and_aag(self):
         r = self.build([trow(venue="Allied Arts Guild", etype="Corporate")], [mrow()])[0]
-        self.assertEqual((r["wedding"], r["wedding_source"], r["aag"]), ("no", "typed", "yes"))
+        self.assertEqual((r["wedding"], r["wedding_source"], r["aag"]), ("no", "typed", "no"))  # AAG weddings only
 
     def test_unparseable_dates_stay_blank_and_reasons_are_left_out(self):
         r = self.build([trow(ev="sometime", reasons="Price")])[0]

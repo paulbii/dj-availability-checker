@@ -149,14 +149,35 @@ class Kind(unittest.TestCase):
         msgs = [msg("BIG FUN/Sales/Booked", "CONFIRMED: (SAT 03-27-27 Allied Arts Guild) BIG FUN", "2026-12-08", body="your wedding")]
         self.assertEqual(imc.build_rows(msgs), [])
 
+    def test_aag_events_that_are_not_weddings_are_ordinary_sales(self):
+        msgs = [msg("BIG FUN/Sales/Booked", "CONFIRMED: (FRI 03-26-27 Allied Arts Guild) BIG FUN", "2026-12-08",
+                    body="Our company holiday party for the team")]
+        self.assertEqual([r["kind"] for r in imc.build_rows(msgs)], ["other"])
+
+    def test_gig_db_event_type_beats_the_mail_guess(self):
+        msgs = [msg("BIG FUN/Sales/Booked", "CONFIRMED: (SAT 06-12-27 Kohl) BIG FUN", "2026-12-08",
+                    frm="Liz@Gmail.com", body="Our company party")]
+        gig = [{"event_date": "2027-06-12", "venue_name": "Kohl Mansion", "event_type": "Wedding",
+                "email1": "liz@gmail.com", "email2": ""}]
+        row = imc.build_rows(msgs, gig)[0]
+        self.assertEqual((row["kind"], row["kind_source"]), ("wedding", "gigdb"))
+        self.assertEqual(imc.build_rows(msgs)[0]["kind_source"], "mail")
+
+    def test_gig_db_aag_wedding_is_still_left_out(self):
+        msgs = [msg("BIG FUN/Sales/Booked", "CONFIRMED: (SAT 03-27-27 Allied Arts Guild) BIG FUN", "2026-12-08",
+                    frm="a@b.com", body="our party")]
+        gig = [{"event_date": "2027-03-27", "venue_name": "Allied Arts Guild", "event_type": "Wedding",
+                "email1": "a@b.com", "email2": ""}]
+        self.assertEqual(imc.build_rows(msgs, gig), [])
+
 
 class Rows(unittest.TestCase):
     def test_row_shape_has_no_names_or_addresses(self):
         rows = imc.build_rows([msg("BIG FUN/Sales/Full", "Re: (SAT 06-19-27 Saratoga) BIG FUN", "2026-12-11",
                                    frm="katherine@yahoo.com", body="Our wedding")])
-        self.assertEqual(list(rows[0]), imc.COLUMNS)
+        self.assertEqual([k for k in rows[0] if not k.startswith("_")], imc.COLUMNS)  # _ keys stay on the Mac
         self.assertEqual(rows[0]["venue"], "Saratoga")
-        self.assertNotIn("katherine", " ".join(map(str, rows[0].values())))
+        self.assertNotIn("katherine", " ".join(str(rows[0][c]) for c in imc.COLUMNS))
 
     def test_undated_couple_is_not_a_row(self):
         self.assertEqual(imc.build_rows([msg("BIG FUN/Sales/Nope", "Re: Dj Services", "2026-02-04", body="Hello")]), [])
@@ -190,6 +211,24 @@ class Rows(unittest.TestCase):
     def test_key_is_stable(self):
         m = [msg("BIG FUN/Sales/Full", "Re: (SAT 06-19-27 Saratoga) BIG FUN", "2026-12-11", body="wedding")]
         self.assertEqual(imc.build_rows(m)[0]["key"], imc.build_rows(m)[0]["key"])
+
+
+class SaturdaySpots(unittest.TestCase):
+    """The dashboard's "Peak Saturdays full" card: the checker's count from the DJ
+    columns (D-L), never the Matrix's NO SPOTS / 1 SPOT columns (Paul, 2026-12-13)."""
+
+    def day(self, d, spots, booked=1, aag=False):
+        return {"date_obj": __import__("datetime").datetime.combine(d, __import__("datetime").time()),
+                "availability": {"available_spots": spots, "booked_count": booked, "aag_reserved": aag}}
+
+    def test_one_row_per_saturday_with_the_checkers_spots(self):
+        data = [self.day(date(2027, 4, 17), 0, 2), self.day(date(2027, 4, 18), 0),   # a Sunday: left out
+                self.day(date(2027, 3, 20), 1), self.day(date(2027, 7, 3), 0, 1, True)]
+        rows = imc.saturday_spots(data)
+        self.assertEqual([(r["event_date"], r["peak"], r["spots"], r["booked"], r["aag_reserved"]) for r in rows],
+                         [("2027-03-20", "no", 1, 1, "no"), ("2027-04-17", "yes", 0, 2, "no"),
+                          ("2027-07-03", "yes", 0, 1, "yes")])
+        self.assertEqual(list(rows[0]), imc.SATURDAY_COLUMNS)
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 
-COLUMNS = ["event_date", "asked_date", "kind", "status", "venue", "date_source", "key", "venue_key"]
+COLUMNS = ["event_date", "asked_date", "kind", "status", "venue", "date_source", "key", "venue_key", "kind_source"]
 TAB = "Inquiries (mail)"
 BOOKING_SNAPSHOTS_SHEET_ID = "1JV5S1hbtYcXhVoeqsYVw_nhUvRoOlSBt5BYZ0ffxFkU"
 
@@ -211,8 +211,9 @@ def _strong_date(m):
     return folder_event_date(m["folder"]) or subject_event_date(m["subject"])
 
 
-def build_rows(messages):
-    """One row per couple who asked: dated, and not a venue handoff."""
+def build_rows(messages, gig_events=()):
+    """One row per couple who asked: dated, and not a venue handoff. gig_events (from
+    gig_events.load) settle wedding-or-not for couples we booked."""
     msgs = [dict(m) for m in messages]   # the caller's messages go into the cache untouched
     for m in msgs:
         m["_sent"] = date.fromisoformat(m["sent"])
@@ -272,18 +273,17 @@ def build_rows(messages):
 
     rows = []
     for g in groups.values():
-        row = _summarize(g)
+        row = _summarize(g, gig_events)
         if row:
             rows.append(row)
     return sorted(rows, key=lambda r: (r["event_date"], r["asked_date"], r["key"]))
 
 
-def _summarize(g):
+def _summarize(g, gig_events=()):
     g = sorted(g, key=lambda m: m["_sent"])
     folders = {m["folder"] for m in g}
     subjects = " ".join(m["subject"] for m in g)
-    if AAG.search(subjects) or any(AAG.search(f) for f in folders):
-        return None
+    aag = bool(AAG.search(subjects) or any(AAG.search(f) for f in folders))
 
     folder_dates = [folder_event_date(f) for f in folders if folder_event_date(f)]
     dated = [m for m in g if m["_ev"]]
@@ -325,16 +325,61 @@ def _summarize(g):
     venue = (next((subject_venue(m["subject"]) for m in g if subject_venue(m["subject"])), "")
              or text_venue(" ".join(m["orig"] for m in g)))
     import dj_core
+    import gig_events as ge
+    emails = sorted({a for m in g for a in m["addrs"]})
+    gig_type = ge.event_type_for(str(event), emails=emails, events=gig_events)
+    if gig_type:
+        kind, kind_source = ("wedding" if gig_type == "Wedding" else "other"), "gigdb"
+    else:
+        kind, kind_source = classify_kind(text, couple_folder), "mail"
+    if aag and kind != "other":
+        return None   # AAG weddings come from the venue; its other events are ordinary sales
     return {
         "event_date": str(event),
         "asked_date": str(asked),
-        "kind": classify_kind(text, couple_folder),
+        "kind": kind,
         "status": "open" if all(f.endswith("/Sales/Potential") for f in folders) else "decided",
         "venue": venue,
         "date_source": source,
         "key": hashlib.sha1("|".join(first_ids).encode()).hexdigest()[:12],
         "venue_key": dj_core.venue_key(venue),
+        "kind_source": kind_source,
+        "_emails": emails,   # stays on the Mac: write_tab writes COLUMNS only
     }
+
+
+SATURDAY_TAB = "Saturdays (checker)"
+SATURDAY_COLUMNS = ["event_date", "peak", "spots", "booked", "aag_reserved"]
+PEAK_MONTHS = range(4, 11)   # April to October, as on the dashboard
+
+
+def saturday_spots(data):
+    """One row per Saturday from the checker's bulk availability data
+    (dj_core.get_bulk_availability_data): open spots as the checker counts them
+    from the DJ, TBA and AAG columns. The Matrix's NO SPOTS / 1 SPOT columns are
+    never read (Paul, 2026-12-13: not credible)."""
+    rows = []
+    for d in data or []:
+        day = d["date_obj"].date() if hasattr(d["date_obj"], "date") else d["date_obj"]
+        if day.weekday() != 5:
+            continue
+        a = d["availability"]
+        rows.append({"event_date": day.isoformat(), "peak": "yes" if day.month in PEAK_MONTHS else "no",
+                     "spots": int(a["available_spots"]), "booked": int(a["booked_count"]),
+                     "aag_reserved": "yes" if a.get("aag_reserved") else "no"})
+    return sorted(rows, key=lambda r: r["event_date"])
+
+
+def read_saturdays(year):
+    """The checker's Saturday counts for `year`, from the Availability Matrix."""
+    import dj_core
+    service, spreadsheet, sid = dj_core.init_google_sheets_auto()[:3]
+    from datetime import datetime
+    data = dj_core.get_bulk_availability_data(str(year), service, spreadsheet, sid,
+                                              datetime(year, 1, 1), datetime(year, 12, 31))
+    if data is None:
+        raise RuntimeError(f"the checker could not read the {year} Matrix tab")
+    return saturday_spots(data)
 
 
 def sales_year(today):
@@ -512,15 +557,23 @@ def main(argv=None):
         finally:
             imap.logout()
         save_cache(fresh)   # local only, saved even on a dry run so the next run starts warm
-        rows = build_rows(messages)
+        import gig_events
+        try:
+            pulled, _, _ = gig_events.refresh(today)
+        except Exception as e:  # noqa: BLE001 - yesterday's copy still answers
+            print(f"{stamp()} Gig DB pull failed ({type(e).__name__}); using the stored events")
+        events = gig_events.load()
+        rows = build_rows(messages, events)
         s = summary(rows, today)
         import tracker_clean
         gc = sheets_client()
-        clean = tracker_clean.build_clean_rows(tracker_clean.read_tracker(gc), rows)
+        clean = tracker_clean.build_clean_rows(tracker_clean.read_tracker(gc), rows, events)
+        saturdays = read_saturdays(sales_year(today))
         if not args.dry_run:
             ran_at = stamp()
             write_tab(gc, rows, ran_at)
             write_tab(gc, clean, ran_at, tracker_clean.CLEAN_TAB, tracker_clean.CLEAN_COLUMNS)
+            write_tab(gc, saturdays, ran_at, SATURDAY_TAB, SATURDAY_COLUMNS)
     except Exception as e:  # noqa: BLE001 - one line in the log, non-zero exit
         print(f"{stamp()} FAILED: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}")
         if not args.dry_run:
