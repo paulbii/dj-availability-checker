@@ -394,7 +394,7 @@ def summary(rows, today):
         last = today.replace(year=today.year - 1)
     except ValueError:
         last = today.replace(year=today.year - 1, day=28)
-    weddings = [r for r in rows if r["kind"] == "wedding"]
+    weddings = [r for r in rows if r["kind"] != "other"]   # unknown counts as a wedding, as on the dashboard
     now = [r for r in weddings if r["event_date"][:4] == str(year) and r["asked_date"] <= str(today)]
     then = [r for r in weddings if r["event_date"][:4] == str(year - 1) and r["asked_date"] <= str(last)]
     return {"year": year, "asked": len(now), "asked_last_year": len(then),
@@ -583,7 +583,7 @@ def main(argv=None):
     FAIL_FILE.unlink(missing_ok=True)
     # Only the weddings the dashboard's venue table compares: last year's and this year's.
     years = {str(sales_year(today) - 1), str(sales_year(today))}
-    missing = unmatched_venues([r["venue"] for r in rows if r["event_date"][:4] in years and r["kind"] == "wedding"]
+    missing = unmatched_venues([r["venue"] for r in rows if r["event_date"][:4] in years and r["kind"] != "other"]
                                + [r["venue"] for r in clean if str(r["event_year"]) in years and r["wedding"] != "no"])
     if missing:
         print(f"{stamp()} {len(missing)} venues not in the BIG FUN database (add them to match): "
