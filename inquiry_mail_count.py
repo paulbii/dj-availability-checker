@@ -349,7 +349,7 @@ def _summarize(g, gig_events=()):
 
 
 SATURDAY_TAB = "Saturdays (checker)"
-SATURDAY_COLUMNS = ["event_date", "peak", "spots", "booked", "aag_reserved"]
+SATURDAY_COLUMNS = ["event_date", "peak", "spots", "booked", "aag_reserved", "spots_without_hold"]
 PEAK_MONTHS = range(4, 11)   # April to October, as on the dashboard
 
 
@@ -364,9 +364,18 @@ def saturday_spots(data):
         if day.weekday() != 5:
             continue
         a = d["availability"]
+        spots = int(a["available_spots"])
+        if a.get("aag_reserved"):
+            # The checker's own count (dj_core.analyze_availability) without its AAG RESERVED step:
+            # DJs free to book, less TBA bookings, none at all when nobody can be the backup.
+            free = max(0, len(a.get("available_booking", [])) - int(a.get("tba_bookings", 0)))
+            if int(a.get("backup_count", 0)) == 0 and not a.get("available_backup"):
+                free = 0
+        else:
+            free = spots
         rows.append({"event_date": day.isoformat(), "peak": "yes" if day.month in PEAK_MONTHS else "no",
-                     "spots": int(a["available_spots"]), "booked": int(a["booked_count"]),
-                     "aag_reserved": "yes" if a.get("aag_reserved") else "no"})
+                     "spots": spots, "booked": int(a["booked_count"]),
+                     "aag_reserved": "yes" if a.get("aag_reserved") else "no", "spots_without_hold": free})
     return sorted(rows, key=lambda r: r["event_date"])
 
 

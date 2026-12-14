@@ -217,9 +217,22 @@ class SaturdaySpots(unittest.TestCase):
     """The dashboard's "Peak Saturdays full" card: the checker's count from the DJ
     columns (D-L), never the Matrix's NO SPOTS / 1 SPOT columns (Paul, 2026-12-13)."""
 
-    def day(self, d, spots, booked=1, aag=False):
+    def day(self, d, spots, booked=1, aag=False, can_book=(), tba=0, backups=1, can_backup=("Felipe",)):
         return {"date_obj": __import__("datetime").datetime.combine(d, __import__("datetime").time()),
-                "availability": {"available_spots": spots, "booked_count": booked, "aag_reserved": aag}}
+                "availability": {"available_spots": spots, "booked_count": booked, "aag_reserved": aag,
+                                 "available_booking": list(can_book), "tba_bookings": tba,
+                                 "backup_count": backups, "available_backup": list(can_backup)}}
+
+    def test_spots_if_the_aag_hold_were_released(self):
+        rows = imc.saturday_spots([
+            self.day(date(2027, 7, 3), 0, aag=True, can_book=["Henry"]),          # full only because of the hold
+            self.day(date(2027, 7, 24), 1, aag=True, can_book=["Henry", "Paul"]),
+            self.day(date(2027, 4, 17), 0, can_book=[]),                          # no hold: same as spots
+            self.day(date(2027, 7, 17), 0, aag=True, can_book=["Paul"], tba=1),   # a TBA booking takes it
+            self.day(date(2027, 9, 18), 0, aag=True, can_book=["Paul"], backups=0, can_backup=[]),  # no backup
+        ])
+        self.assertEqual({r["event_date"]: r["spots_without_hold"] for r in rows},
+                         {"2027-07-03": 1, "2027-07-24": 2, "2027-04-17": 0, "2027-07-17": 0, "2027-09-18": 0})
 
     def test_one_row_per_saturday_with_the_checkers_spots(self):
         data = [self.day(date(2027, 4, 17), 0, 2), self.day(date(2027, 4, 18), 0),   # a Sunday: left out
