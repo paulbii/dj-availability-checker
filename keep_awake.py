@@ -21,10 +21,10 @@ is not installed in the venv (pip install playwright; playwright install chromiu
 Run every four hours by launchd (com.bigfundj.checker-keepawake.plist, a
 StartCalendarInterval job, which fires once on wake if a slot was missed while
 the Mac slept; a StartInterval job would skip it) and from the Stream Deck
-through wake_checker.scpt. After two failures in a row it pushes one Apple
-Reminder to the BIG FUN list, trying again on each later failure until one goes
-through (offline, Reminders can't sync and the push times out), and clears the
-count on the next success.
+through wake_checker.scpt. After two failures in a row it emails Paul at
+love2tap.com (the nurture sender's SMTP login, smtp_credentials.json), trying again on each later
+failure until one goes through (offline, the send fails), and on the next
+success emails that the app is back up and clears the count.
 """
 import argparse
 import subprocess
@@ -45,7 +45,12 @@ WAKE_BUTTON_TEXT = "get this app back up"   # Streamlit's sleep notice: "Yes, ge
 APP_FRAME = "iframe[title='streamlitApp']"
 RENDER_TIMEOUT_MS = 180_000                  # a wake-up takes 1 to 3 minutes
 ALERT_AFTER = 2
-REMINDERS = "/opt/homebrew/bin/reminders"
+ALERT_FROM = "paul@bigfundj.com"
+# Not paul@bigfundj.com: iPage keeps bigfundj.com mail it sends in its own mailbox,
+# so it never reaches Fastmail (tested 2026-12-17). love2tap.com goes to Fastmail.
+ALERT_TO = "paul@love2tap.com"
+SMTP_CREDS = Path(__file__).resolve().parent / "smtp_credentials.json"
+LOG = "~/Library/Logs/bigfun/checker-keepawake.log"
 
 
 def stamp():
@@ -89,28 +94,58 @@ def visit(url, rendered_text, headless=True):
     return True, woke, time.time() - t0, []
 
 
-def alert(name, message):
-    note = (f"{message} Fix: run keep_awake.py --app {name} in dj-availability-checker; "
-            "log in ~/Library/Logs/bigfun/checker-keepawake.log")
+def send_mail(subject, body):
+    """Plain-text email to Paul. Raises on any failure."""
+    import json
+    import smtplib
+    from email.mime.text import MIMEText
+
+    creds = json.loads(SMTP_CREDS.read_text())
+    msg = MIMEText(body, "plain")
+    msg["From"], msg["To"] = ALERT_FROM, ALERT_TO
+    msg["Subject"] = subject
+    with smtplib.SMTP_SSL(creds["host"], creds.get("port", 465), timeout=30) as server:
+        server.login(creds["username"], creds["password"])
+        server.sendmail(ALERT_FROM, [ALERT_TO], msg.as_string())
+
+
+def alert(name, message, count):
+    url = APPS[name][0]
+    body = (f"The keep-awake visit to the {LABELS[name].lower()} has failed {count} times in a row.\n"
+            f"Last failure: {message}\n\n"
+            f"Open {url} and see what it shows.\n\n"
+            "If it sits on \"waking up\" or \"taking longer than normal\", the app is failing to start. "
+            "Sign in at https://share.streamlit.io, open Manage app (bottom right of the app) and read the log.\n\n"
+            "If the page loads fine, the problem is on the Mac side (no internet, or the visit itself). "
+            f"Log on the Mac: {LOG}\n")
     try:
-        subprocess.run([REMINDERS, "add", "BIG FUN", f"{LABELS[name]} keep-awake is failing",
-                        "--priority", "high", "--notes", note],
-                       check=True, capture_output=True, text=True, timeout=30)
+        send_mail(f"{LABELS[name]} is DOWN", body)
         return True
-    except Exception as e:  # noqa: BLE001 - the alert is best effort
-        print(f"{stamp()} alert not sent: {e}")
+    except Exception as e:  # noqa: BLE001 - the alert is best effort; retried on the next failure
+        print(f"{stamp()} alert not sent: {type(e).__name__}: {e}")
         return False
+
+
+def all_clear(name, seconds):
+    """After an alert went out, say the app is back. Best effort, one try."""
+    try:
+        send_mail(f"{LABELS[name]} is back up",
+                  f"The {LABELS[name].lower()} loaded again at {stamp()} (rendered in {seconds:.0f}s).\n"
+                  f"{APPS[name][0]}\n")
+        print(f"{stamp()} {name}: back-up email sent")
+    except Exception as e:  # noqa: BLE001
+        print(f"{stamp()} back-up email not sent: {type(e).__name__}: {e}")
 
 
 def record_failure(name, message):
     fail_file = APPS[name][2]
-    # File holds "<count>" or "<count> alerted"; retry the alert until one is pushed.
+    # File holds "<count>" or "<count> alerted"; retry the alert until one is sent.
     parts = fail_file.read_text().split() if fail_file.exists() else []
     count = (int(parts[0]) if parts else 0) + 1
     alerted = "alerted" in parts
-    if count >= ALERT_AFTER and not alerted and alert(name, message):
+    if count >= ALERT_AFTER and not alerted and alert(name, message, count):
         alerted = True
-        print(f"{stamp()} {name}: reminder pushed after {count} failures in a row")
+        print(f"{stamp()} {name}: alert emailed after {count} failures in a row")
     fail_file.write_text(f"{count} alerted" if alerted else str(count))
 
 
@@ -128,7 +163,10 @@ def check(name, open_after, headless):
         record_failure(name, "The app never rendered within 3 minutes.")
         return 1
 
+    was_alerted = fail_file.exists() and "alerted" in fail_file.read_text().split()
     fail_file.unlink(missing_ok=True)
+    if was_alerted:
+        all_clear(name, seconds)
     print(f"{stamp()} {name}: {'woke' if woke else 'awake'}, rendered in {seconds:.0f}s{' (button, opened)' if open_after else ''}")
     if open_after:
         subprocess.run(["/usr/bin/open", url], check=False)
