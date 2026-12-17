@@ -1,10 +1,10 @@
-gspread==6.2.1
+gspread>=6.2.1
 google-auth>=2.0.0
-google-api-python-client==2.108.0
-requests==2.31.0
-streamlit==1.68.0
-colorama==0.4.6
-python-dateutil==2.8.2
+google-api-python-client>=2.108.0
+requests>=2.31.0
+streamlit>=1.68.0
+colorama>=0.4.6
+python-dateutil>=2.8.2
 pywebview>=5.0
 caldav>=3.2.1
 keyring>=25.7.0

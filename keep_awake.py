@@ -22,7 +22,9 @@ Run every four hours by launchd (com.bigfundj.checker-keepawake.plist, a
 StartCalendarInterval job, which fires once on wake if a slot was missed while
 the Mac slept; a StartInterval job would skip it) and from the Stream Deck
 through wake_checker.scpt. After two failures in a row it pushes one Apple
-Reminder to the BIG FUN list, and clears the count on the next success.
+Reminder to the BIG FUN list, trying again on each later failure until one goes
+through (offline, Reminders can't sync and the push times out), and clears the
+count on the next success.
 """
 import argparse
 import subprocess
@@ -102,10 +104,14 @@ def alert(name, message):
 
 def record_failure(name, message):
     fail_file = APPS[name][2]
-    count = int(fail_file.read_text().strip() or 0) + 1 if fail_file.exists() else 1
-    fail_file.write_text(str(count))
-    if count == ALERT_AFTER and alert(name, message):
+    # File holds "<count>" or "<count> alerted"; retry the alert until one is pushed.
+    parts = fail_file.read_text().split() if fail_file.exists() else []
+    count = (int(parts[0]) if parts else 0) + 1
+    alerted = "alerted" in parts
+    if count >= ALERT_AFTER and not alerted and alert(name, message):
+        alerted = True
         print(f"{stamp()} {name}: reminder pushed after {count} failures in a row")
+    fail_file.write_text(f"{count} alerted" if alerted else str(count))
 
 
 def check(name, open_after, headless):
